@@ -90,11 +90,11 @@ make is_wrapper_name (name: str) -> bool {
 }
 
 make type Mono {
-    make units: ref<MonoUnit[]>
+    @pub make units: ref<MonoUnit[]>
     make reqs: MonoReq[] = []
     make next: uint = 0
     // optional output: units whose HIR this pass modified
-    make altered: ref<bool[]>? = none
+    @pub make altered: ref<bool[]>? = none
     make validating: bool = false
 
     // instances already requested, with the unit that declares each one

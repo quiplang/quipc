@@ -33,7 +33,7 @@ make enum UnitStatus {
 make type ImportInfo {
     @pub make span: util::Span = .{}
     @pub make is_public: bool = false
-    @pub make provides_methods: bool = false
+    @pub make provides_attached_funcs: bool = false
     @pub make exports: hir::HirExport[] = []
     @pub make alias: str = ""    // the name the importing file binds it to
     @pub make path: str = ""     // the raw string literal, relative to the importing file

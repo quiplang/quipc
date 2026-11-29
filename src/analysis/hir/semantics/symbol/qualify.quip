@@ -9,14 +9,19 @@
 
 
 make type TypeName {
-    make unit: uint
-    make source: str
-    make symbol: str
+    @pub {
+        make unit: uint
+        make source: str
+        make symbol: str
+    }
+
 }
 
 make type Qualifier {
-    make units: ref<mono::MonoUnit[]>
+
+    @pub make units: ref<mono::MonoUnit[]>
     make names: TypeName[] = []
+    make generic_names: str[] = []
 
     /// Resolves a nominal type through type aliases and imports.
     @this
@@ -200,7 +205,11 @@ make type Qualifier {
                     member.*.name = this.lookup(target, member.*.name !)
                 }
             } else {
-                node.*.name = this.lookup(unit, node.*.name !)
+                make parameter = false
+                for name : this.generic_names {
+                    if node.*.name == name { parameter = true }
+                }
+                if !parameter { node.*.name = this.lookup(unit, node.*.name !) }
             }
         }
 
@@ -464,6 +473,16 @@ make type Qualifier {
 
                 i = 0
 
+                while i < module.*.generic_attached_funcs.len() {
+                    this.generic_names = []
+                    for name : module.*.generic_attached_funcs[i].generics { this.generic_names.push(name.copy()) }
+                    this.body(u, module.*.generic_attached_funcs[i].function.body.pin)
+                    this.generic_names = []
+                    i++
+                }
+
+                i = 0
+
                 while i < module.*.attached_funcs.len() {
                     module.*.attached_funcs[i].type_name = this.owner_name(u, module.*.attached_funcs[i].type_name !)
                     i = i + 1
@@ -479,13 +498,14 @@ make type Qualifier {
                         function.*.declaration_id = module_key.len().to_str() + ":" + module_key + function.*.name.len().to_str() + ":" + function.*.name
                     }
 
-                    if function.*.is_attached && !function.*.is_external {
+                    if function.*.is_attached && !function.*.is_external && !function.*.link_name_resolved {
                         make old = function.*.name !
-                        // The lowered spelling includes the owner and method; hash
+                        // The lowered spelling includes the owner and attached function; hash
                         // that spelling with the declaration module, never the caller.
                         make symbol = mangle::attached_link_symbol(this.units.*[u].module_name !, old !)
                         this.rename_function(u, old, symbol !)
                         function.*.name = symbol
+                        function.*.link_name_resolved = true
                     }
 
                     i = i + 1

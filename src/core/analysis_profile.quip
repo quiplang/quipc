@@ -10,8 +10,11 @@ make now () -> uint {
 }
 
 make type Timing {
-    make name: str = ""
-    make elapsed: uint = 0
+    @pub {
+        make name: str = ""
+        make elapsed: uint = 0
+    }
+
 }
 
 make add (rows: ref<Timing[]>, name: str, elapsed: uint) {

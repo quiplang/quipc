@@ -28,10 +28,13 @@ make type Plan {
 }
 
 make type Builder {
-    make context: ptr<any>
-    make module: ptr<any>
-    make handle: ptr<any>
-    make conversion: native::Conversion
+    @pub {
+        make context: ptr<any>
+        make module: ptr<any>
+        make handle: ptr<any>
+        make conversion: native::Conversion
+    }
+
     make unnamed: str = ""
 
     @this @unsafe

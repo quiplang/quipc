@@ -38,7 +38,7 @@ make is_type_alias_var (node: ptr<ast::AST_Head>) -> bool {
 
         var_box: owned<ast::AST_Var> {
             if var_box.*.sig_type != none {
-                @unsafe make sig: ptr<ast::AST_TypeSig> = var_box.*.sig_type.unwrap()
+                @unsafe make sig: ptr<ast::AST_TypeSig> = var_box.*.sig_type.ast_payload()
 
                 if sig.*.name.lexeme == "Type" {
                     result = true

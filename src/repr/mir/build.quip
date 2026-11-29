@@ -32,10 +32,10 @@ make build_cached (module: ref<hir::HirModule>, checked: ref<typeck::ModuleTypec
         })
     }
 
-    for method : module.*.attached_funcs {
-        if method.func < module.*.funcs.len() {
+    for attached_func : module.*.attached_funcs {
+        if attached_func.func < module.*.funcs.len() {
             out.attached_symbols.push(mir::MirAttachedSymbol {
-                owner = method.type_name !, name = method.name !, symbol = module.*.funcs[method.func].name !,
+                owner = attached_func.type_name !, name = attached_func.name !, symbol = module.*.funcs[attached_func.func].name !,
             })
         }
     }
@@ -101,6 +101,16 @@ make build_cached (module: ref<hir::HirModule>, checked: ref<typeck::ModuleTypec
 
             if hf.*.has_ty {
                 mf.ty = type_name(hs.*.body.pin, hf.*.ty)
+                // Exported signatures expand tuple aliases into their storage shape.
+                for signature : external_structs.* {
+                    if signature.name == hs.*.name {
+                        for field : signature.fields {
+                            if field.name == hf.*.name && field.ty.name == "tuple" {
+                                mf.ty = field.type_name.copy()
+                            }
+                        }
+                    }
+                }
             }
 
             if hf.*.has_default && hf.*.default < hs.*.body.exprs.len() {
@@ -539,6 +549,66 @@ make type Builder {
         }
 
         return false
+    }
+
+    @this
+    make value_receiver (expression: uint) -> bool {
+        if this.func_idx >= this.checked.*.funcs.len() { return false }
+        for call : this.checked.*.funcs[this.func_idx].value_receiver_exprs {
+            if call == expression { return true }
+        }
+        return false
+    }
+
+    // Report the source symbol that supplies an attached function's receiver.
+    // Strip access operations without substituting a generated temporary name.
+    @this
+    make receiver_symbol (index: uint, depth: uint) -> str {
+        if depth > 64 || index >= this.src.*.exprs.len() { return "<expression>" }
+        make expression = this.src.*.exprs[index].pin
+        if expression.*.kind == hir::HirExprKind.Local && expression.*.local < this.src.*.locals.len() {
+            return this.src.*.locals[expression.*.local].name.copy()
+        }
+        if expression.*.kind == hir::HirExprKind.Path || expression.*.kind == hir::HirExprKind.Field {
+            return expression.*.name.copy()
+        }
+        if expression.*.kind == hir::HirExprKind.Call || expression.*.kind == hir::HirExprKind.Index
+            || expression.*.kind == hir::HirExprKind.Deref || expression.*.kind == hir::HirExprKind.Pin
+            || expression.*.kind == hir::HirExprKind.Copy {
+            return this.receiver_symbol(expression.*.lhs, depth + 1)
+        }
+        return "<expression>"
+    }
+
+    @this
+    make caller_argument (expression: ref<hir::HirExpr>, index: uint) -> mir::MirOperand {
+        make value = mir::MirRvalue { kind = mir::MirRvalueKind.Aggregate, name = "__quip_Caller" }
+        make name = mir::MirOperand { kind = mir::MirOperandKind.Const, ty = "str", static_borrow = true }
+        name.lit.kind = lexer::TokenKind.LiteralString
+        name.lit.lexeme = this.module.*.funcs[this.func_idx].source_name.copy()
+        if !this.is_ns_call(index) && this.attached_target(index).len() > 0 && expression.*.lhs < this.src.*.exprs.len() {
+            make callee = this.src.*.exprs[expression.*.lhs].pin
+            if callee.*.kind == hir::HirExprKind.Field && !this.is_type_receiver(callee.*.lhs) {
+                name.lit.lexeme = this.receiver_symbol(callee.*.lhs, 0)
+            }
+        }
+        make file = mir::MirOperand { kind = mir::MirOperandKind.Const, ty = "str", static_borrow = true }
+        file.lit.kind = lexer::TokenKind.LiteralString
+        file.lit.lexeme = expression.*.caller_file.copy()
+        make line = mir::MirOperand { kind = mir::MirOperandKind.Const, ty = "uint" }
+        line.lit.kind = lexer::TokenKind.LiteralNum
+        line.lit.lexeme = expression.*.caller_line.to_str()
+        value.ops.push(name)
+        value.ops.push(file)
+        value.ops.push(line)
+        value.field_names.push("name")
+        value.field_names.push("file")
+        value.field_names.push("line")
+        make temporary = this.new_temp()
+        this.body.*.locals[temporary].ty = "__quip_Caller"
+        this.storage(mir::MirStmtKind.StorageLive, temporary)
+        this.assign(local_place(temporary), value)
+        return mir::MirOperand { kind = mir::MirOperandKind.Move, place = local_place(temporary), ty = "__quip_Caller" }
     }
 
     /// returns a checked call argument type, or the supplied fallback.
@@ -1661,6 +1731,7 @@ make type Builder {
                     op.function_ret = ty_name(this.module, this.tys, this.tys.*.elem_of(id))
 
                     for argument : this.tys.*.args_of(id) { op.function_args.push(ty_name(this.module, this.tys, argument)) }
+                    if this.tys.*.tys[id].needs_caller { op.function_args.push("__quip_Caller") }
                 }
             }
         }
@@ -1863,20 +1934,22 @@ make type Builder {
             t.func = op
             t.name = target
 
-            // the implicit receiver is borrowed (`ref<Owner>`), never consumed, so it is always
-            // passed as a copy regardless of the owner type. A type path (`Path.create`,
-            // `std::io::Path.create`) names the owner without a value, so it passes no receiver.
+            // Ordinary receivers borrow their owner; @consume receivers use normal
+            // value-argument moves and copies. Static calls pass no receiver.
             if !this.is_type_receiver(callee.*.lhs) {
                 make recv = this.operand(callee.*.lhs)
 
-                if recv.kind == mir::MirOperandKind.Move {
+                make by_value = this.value_receiver(e)
+                if !by_value && recv.kind == mir::MirOperandKind.Move {
                     recv.kind = mir::MirOperandKind.Copy
                 }
 
                 t.args.push(recv)
                 make receiver_ty = this.expr_ty(callee.*.lhs)
 
-                if receiver_ty == "char" || receiver_ty == "bool" || receiver_ty == "int" || receiver_ty == "uint"
+                if by_value {
+                    t.arg_tys.push(receiver_ty.copy())
+                } elif receiver_ty == "char" || receiver_ty == "bool" || receiver_ty == "int" || receiver_ty == "uint"
                     || receiver_ty == "i8" || receiver_ty == "i16" || receiver_ty == "i32" || receiver_ty == "i64"
                     || receiver_ty == "u8" || receiver_ty == "u16" || receiver_ty == "u32" || receiver_ty == "u64"
                     || receiver_ty == "float" || receiver_ty == "f32" || receiver_ty == "f64" {
@@ -1888,8 +1961,8 @@ make type Builder {
                     t.arg_tys.push("ref<" + receiver_ty + ">")
                 }
 
-                t.arg_aggs.push(false)
-                t.has_receiver = true
+                t.arg_aggs.push(by_value && this.expr_is_aggregate(callee.*.lhs))
+                t.has_receiver = !by_value
             }
         } else {
             t.func = this.operand(ex.*.lhs)
@@ -1918,6 +1991,17 @@ make type Builder {
                 if checked.*.variadic_exprs[vi] == e { t.variadic_fixed = checked.*.variadic_counts[vi] }
 
                 vi = vi + 1
+            }
+        }
+
+        if this.func_idx < this.checked.*.funcs.len() {
+            for call : this.checked.*.funcs[this.func_idx].caller_exprs {
+                if call == e {
+                    t.args.push(this.caller_argument(ex, e))
+                    t.arg_tys.push("__quip_Caller")
+                    t.arg_aggs.push(true)
+                    break
+                }
             }
         }
 

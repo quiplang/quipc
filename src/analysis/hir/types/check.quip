@@ -41,6 +41,8 @@ make type TypeckResults {
     // resolved symbol for an attached-function call: parallel (expr_idx, name) pairs
     @pub make call_exprs: uint[] = []
     @pub make call_names: str[] = []
+    @pub make value_receiver_exprs: uint[] = []
+    @pub make caller_exprs: uint[] = []
     @pub make c_exprs: uint[] = []
     @pub make variadic_exprs: uint[] = []
     @pub make variadic_counts: uint[] = []
@@ -88,6 +90,12 @@ make check_cached (module: ref<hir::HirModule>, imports: ref<hir::HirImport[]>, 
     return ck.run()
 }
 
+// The request owns its strings and shapes; only the separate request queue grows.
+@unsafe
+make enqueue_attached_func_request (signature: ptr<hir::HirAttachedSig>, request: hir::HirAttachedFuncRequest) {
+    signature.*.requests.push(request)
+}
+
 /// resolves types and checks hir against declarations and constraints.
 make type Checker {
     make previous: TypeckResults[] = []
@@ -116,6 +124,15 @@ make type Checker {
     // guards recursive type-alias expansion (`make A: Type = A`)
     make alias_depth: uint = 0
 
+    // Receiver type of the function being checked. Private fields of that type
+    // may be initialized from its attached functions.
+    make struct_owner: str = ""
+
+    // Expected type of each anonymous `.{ ... }` constructor, recorded before
+    // the constructor expression itself is checked.
+    make anon_ctor_exprs: uint[] = []
+    make anon_ctor_tys: uint[] = []
+
     make create (module: ref<hir::HirModule>, imports: ref<hir::HirImport[]>, namespaces: ref<hir::HirNamespace[]>, sigs: ref<hir::HirAttachedSig[]>, structs: ref<hir::HirStructSig[]>, funcs: ref<hir::HirFuncSig[]>, tys: ref<ty::TyInterner>, diag: ref<diags::Diagnostic>) -> Checker {
         make ck = Checker { module = module, imports = imports, namespaces = namespaces, sigs = sigs, structs = structs, funcs = funcs, tys = tys, diag = diag, symbols = lookup::Resolver { module = module, namespaces = namespaces, sigs = sigs, structs = structs, funcs = funcs } }
 
@@ -126,24 +143,32 @@ make type Checker {
     make run () -> ModuleTypeck {
         make mod = ModuleTypeck {}
 
+        // Imported tuple fields need layouts even when no expression projects
+        // into them: aggregate copies and cleanup still traverse these fields.
+        for definition : this.structs.* {
+            for field : definition.fields {
+                if field.ty.name == "tuple" { make _ = this.sig_type_of(field.ty.pin) }
+            }
+        }
+
         // Array-copy return types require the type resolver; declaration shape and
         // duplicate implementations are checked in the semantic pass.
-        make method_index: uint = 0
+        make attached_func_index: uint = 0
 
-        while method_index < this.module.*.attached_funcs.len() {
-            make method = this.module.*.attached_funcs[method_index].pin
+        while attached_func_index < this.module.*.attached_funcs.len() {
+            make attached_func = this.module.*.attached_funcs[attached_func_index].pin
 
-            if method.*.func < this.module.*.funcs.len() {
-                make function = this.module.*.funcs[method.*.func].pin
+            if attached_func.*.func < this.module.*.funcs.len() {
+                make function = this.module.*.funcs[attached_func.*.func].pin
 
-                if facts::is_array_copy(function, method.*.type_name.copy()) && function.*.has_this && function.*.body.param_count == 1 && function.*.has_ret_ty {
+                if facts::is_array_copy(function, attached_func.*.type_name.copy()) && function.*.has_this && function.*.body.param_count == 1 && function.*.has_ret_ty {
                     make returned = this.lower_type(function.*.body.pin, function.*.ret_ty)
-                    mod.array_copy_funcs.push(method_index)
+                    mod.array_copy_funcs.push(attached_func_index)
                     mod.array_copy_returns.push(this.type_name_of(returned))
                 }
             }
 
-            method_index = method_index + 1
+            attached_func_index = attached_func_index + 1
         }
 
         make complete: bool[] = []
@@ -213,6 +238,23 @@ make type Checker {
 
         while this.out.field_checks.len() > 0 { make _ = this.out.field_checks.pop() }
 
+        while this.anon_ctor_exprs.len() > 0 {
+            make _ = this.anon_ctor_exprs.pop()
+            make _ = this.anon_ctor_tys.pop()
+        }
+
+        this.struct_owner = ""
+        make owner_index: uint = 0
+
+        while owner_index < module.*.attached_funcs.len() {
+            if module.*.attached_funcs[owner_index].func == idx {
+                this.struct_owner = module.*.attached_funcs[owner_index].type_name.copy()
+                break
+            }
+
+            owner_index = owner_index + 1
+        }
+
         this.unsafe_depth = 0
 
         if facts::unsafe_function(f) { this.unsafe_depth = 1 }
@@ -230,6 +272,8 @@ make type Checker {
         while this.out.call_exprs.len() > 0 { make _ = this.out.call_exprs.pop() }
 
         while this.out.call_names.len() > 0 { make _ = this.out.call_names.pop() }
+        while this.out.value_receiver_exprs.len() > 0 { make _ = this.out.value_receiver_exprs.pop() }
+        while this.out.caller_exprs.len() > 0 { make _ = this.out.caller_exprs.pop() }
 
         while this.out.c_exprs.len() > 0 { make _ = this.out.c_exprs.pop() }
 
@@ -367,6 +411,8 @@ make type Checker {
             out.call_names.push(this.out.call_names.pop())
         }
 
+        for call : this.out.value_receiver_exprs { out.value_receiver_exprs.push(call) }
+        for call : this.out.caller_exprs { out.caller_exprs.push(call) }
         for ce : this.out.c_exprs { out.c_exprs.push(ce) }
 
         make vi: uint = 0
@@ -545,6 +591,11 @@ make type Checker {
                     id = this.lookup_item(ht.*.name)
                 }
             }
+        }
+
+        if ht.*.name == "__quip_Caller" && id == ty::TY_ERROR {
+            make signature = hir::HirTypeSig { name = "__quip_Caller" }
+            id = this.sig_type_of(signature.pin)
         }
 
         if ht.*.name == "variant" {
@@ -762,7 +813,7 @@ make type Checker {
         if this.tys.*.kind_of(aa) == ty::TyKind.Func || this.tys.*.kind_of(bb) == ty::TyKind.Func {
             if this.tys.*.kind_of(aa) != ty::TyKind.Func || this.tys.*.kind_of(bb) != ty::TyKind.Func { return ty::TY_ERROR }
 
-            if this.tys.*.tys[aa].is_unsafe != this.tys.*.tys[bb].is_unsafe { return ty::TY_ERROR }
+            if this.tys.*.tys[aa].is_unsafe != this.tys.*.tys[bb].is_unsafe || this.tys.*.tys[aa].needs_caller != this.tys.*.tys[bb].needs_caller { return ty::TY_ERROR }
 
             if this.resolve(this.tys.*.elem_of(aa)) != this.resolve(this.tys.*.elem_of(bb)) { return ty::TY_ERROR }
 
@@ -1725,7 +1776,7 @@ make type Checker {
                 }
             }
 
-            hir::HirExprKind.Constructor { id = this.check_constructor(body, ex) }
+            hir::HirExprKind.Constructor { id = this.check_constructor(body, ex, idx) }
 
             hir::HirExprKind.Sizeof {
                 // the queried type is resolved for its diagnostics; the value itself is a `u32`
@@ -1947,7 +1998,7 @@ make type Checker {
             }
 
             // the other operand may be an unresolved inference variable (e.g. the result of a
-            // cross-module `@impl` method call whose return type is not modelled); treat it as
+            // cross-module `@impl` attached function call whose return type is not modelled); treat it as
             // the string side of the concatenation
             if this.tys.*.is_str(lr) && this.tys.*.kind_of(rr) == ty::TyKind.Infer {
                 return lt
@@ -2433,13 +2484,16 @@ make type Checker {
         function.kind = ty::TyKind.Func
         function.is_noreturn = facts::noreturn_function(f)
         function.is_unsafe = facts::unsafe_function(f)
+        function.needs_caller = f.*.needs_caller
         function.elem = ty::TY_VOID
 
         if f.*.has_ret_ty { function.elem = this.lower_type(f.*.body.pin, f.*.ret_ty) }
 
         make i: uint = 0
 
-        while i < f.*.body.param_count {
+        make public_params = f.*.body.param_count
+        if f.*.needs_caller { public_params = public_params - 1 }
+        while i < public_params {
             make local = f.*.body.locals[i].pin
 
             if !local.*.has_ty { return ty::TY_ERROR }
@@ -2465,6 +2519,7 @@ make type Checker {
             return ty::TY_ERROR
         }
 
+        if this.tys.*.tys[function].needs_caller { this.out.caller_exprs.push(idx) }
         ex.*.is_noreturn = this.tys.*.tys[function].is_noreturn
         facts::require_unsafe(this.unsafe_depth, this.out.semantic_checks.pin, this.tys.*.tys[function].is_unsafe, ex.*.range.copy())
         make parameters = this.tys.*.args_of(function)
@@ -2479,13 +2534,18 @@ make type Checker {
         make i: uint = 0
 
         while i < ex.*.args.len() {
-            make actual = this.check_expr(body, ex.*.args[i], UseKind.Copy)
-            make expected = actual
+            make expected = ty::TY_ERROR
 
             if i < parameters.len() {
                 expected = parameters[i]
                 this.check_anonymous_fields(body, ex.*.args[i], expected)
+            }
 
+            make actual = this.check_expr(body, ex.*.args[i], UseKind.Copy)
+
+            if i >= parameters.len() { expected = actual }
+
+            if i < parameters.len() {
                 if this.unify(expected, actual) == ty::TY_ERROR {
                     make argument = body.*.exprs[ex.*.args[i]].pin
                     make d = diags::Diag.err(e::Err.TypeMismatch, argument.*.range !, "mismatched lambda argument type")
@@ -2541,7 +2601,7 @@ make type Checker {
 
                 make d = diags::Diag.err(e::Err.UnknownAttachedFunc, cal.*.range !, "unknown static attached function")
                 d.label("no static function named `" + cal.*.name + "` for `" + owner.*.name + "`")
-                d.help("import its module, or call an instance method on a value")
+                d.help("import its module, or call an instance attached function on a value")
                 this.diag.*.report(d)
                 return ty::TY_ERROR
             }
@@ -2614,6 +2674,7 @@ make type Checker {
         this.require_pure_function(f, cal.*.range.copy())
         facts::require_unsafe_local(this.unsafe_depth, this.out.semantic_checks.pin, f, cal.*.range.copy())
         make params = f.*.body.param_count
+        if f.*.needs_caller { params = params - 1 this.out.caller_exprs.push(idx) }
 
         if f.*.is_external { this.out.c_exprs.push(idx) }
 
@@ -2636,13 +2697,17 @@ make type Checker {
 
         while i < ex.*.args.len() {
             if i < params {
-                make arg_ty = this.check_expr(body, ex.*.args[i], UseKind.Copy)
                 make param = callee.*.locals[i].pin
+                make expect = ty::TY_ERROR
 
                 if param.*.has_ty {
-                    make expect = this.lower_type(callee, param.*.ty)
+                    expect = this.lower_type(callee, param.*.ty)
                     this.check_anonymous_fields(body, ex.*.args[i], expect)
+                }
 
+                make arg_ty = this.check_expr(body, ex.*.args[i], UseKind.Copy)
+
+                if param.*.has_ty {
                     if this.unify(expect, arg_ty) == ty::TY_ERROR {
                         make arg = body.*.exprs[ex.*.args[i]].pin
                         make d = diags::Diag.err(e::Err.TypeMismatch, arg.*.range !, "mismatched types")
@@ -2701,6 +2766,7 @@ make type Checker {
             function.kind = ty::TyKind.Func
             function.is_noreturn = signature.*.is_noreturn
             function.is_unsafe = signature.*.is_unsafe
+            function.needs_caller = signature.*.needs_caller
             function.elem = ty::TY_VOID
 
             if signature.*.has_ret { function.elem = this.sig_type_of(signature.*.ret_ty.pin) }
@@ -2785,6 +2851,7 @@ make type Checker {
 
         if has_sig {
             make fs = this.funcs.*[fsi].pin
+            if fs.*.needs_caller { this.out.caller_exprs.push(idx) }
             facts::require_unsafe_origin(this.unsafe_depth, this.out.semantic_checks.pin, fs.*.is_unsafe, cal.*.range.copy(), fs.*.path.copy(), fs.*.source, fs.*.name_span.copy())
 
             if ex.*.args.len() < fs.*.param_tys.len() || (!fs.*.is_variadic && ex.*.args.len() != fs.*.param_tys.len()) {
@@ -2802,16 +2869,25 @@ make type Checker {
         make ai: uint = 0
 
         while ai < ex.*.args.len() {
-            make arg_ty = this.check_expr(body, ex.*.args[ai], UseKind.Copy)
+            make expect = ty::TY_ERROR
+            make noted = false
 
             if has_sig {
                 make fs = this.funcs.*[fsi].pin
 
                 if ai < fs.*.param_tys.len() {
-                    make expect = this.sig_type_of(fs.*.param_tys[ai].pin)
+                    expect = this.sig_type_of(fs.*.param_tys[ai].pin)
                     this.check_anonymous_fields(body, ex.*.args[ai], expect)
+                    noted = true
+                }
+            }
 
-                    if this.unify(expect, arg_ty) == ty::TY_ERROR {
+            make arg_ty = this.check_expr(body, ex.*.args[ai], UseKind.Copy)
+
+            if has_sig && noted {
+                make fs = this.funcs.*[fsi].pin
+
+                if this.unify(expect, arg_ty) == ty::TY_ERROR {
                         make arg = body.*.exprs[ex.*.args[ai]].pin
                         make d = diags::Diag.err(e::Err.TypeMismatch, arg.*.range !, "mismatched types")
                         d.label("found `" + this.ty_name(arg_ty) + "` here")
@@ -2820,7 +2896,6 @@ make type Checker {
                         d.help("pass a value of the declared parameter type, or change the parameter's declaration")
                         this.diag.*.report(d)
                     }
-                }
             }
 
             make is_aggregate = this.type_is_aggregate(arg_ty)
@@ -2906,7 +2981,7 @@ make type Checker {
     }
 
     // References need an explicit dereference before member access. `this` is
-    // the implicit method receiver and remains usable directly inside methods.
+    // the implicit attached function receiver and remains usable directly inside attached functions.
     @this
     make require_deref (body: ref<hir::HirBody>, expr: uint, receiver: uint) -> bool {
         if this.tys.*.kind_of(this.resolve(receiver)) != ty::TyKind.Ref || expr >= body.*.exprs.len() { return false }
@@ -2921,41 +2996,20 @@ make type Checker {
         return true
     }
 
+    @this
+    make attached_func_owner_name (receiver: uint) -> str {
+        make id = this.resolve(receiver)
+        make kind = this.tys.*.kind_of(id)
+        if kind == ty::TyKind.Ref { return this.attached_func_owner_name(this.tys.*.elem_of(id)) }
+        if kind == ty::TyKind.Optional { return this.attached_func_owner_name(this.tys.*.elem_of(id)) + "?" }
+        if kind == ty::TyKind.Fallible { return "!" + this.attached_func_owner_name(this.tys.*.elem_of(id)) }
+        return this.type_name_of(id)
+    }
+
     // `recv.name(args)`: find the attached function for the receiver's type, record its mangled
     // symbol for MIR, and check the written arguments against the parameters after `this`
     @this
     make check_attached_call (body: ref<hir::HirBody>, idx: uint, ex: ref<hir::HirExpr>, cal: ref<hir::HirExpr>, recv_ty: uint) -> uint {
-
-        // `.unwrap()` is built into Quip for Optional and Fallible types: it extracts the inner payload.
-        // the call is recorded under a reserved `__quip_builtin.*` symbol: unwrapping a `none` optional
-        // panics at runtime (the emitter expands it inline, see `gen_unwrap`)
-        if cal.*.name == "unwrap" {
-            make rk = this.tys.*.kind_of(recv_ty)
-
-            if rk == ty::TyKind.Optional || rk == ty::TyKind.Fallible {
-                if ex.*.args.len() != 0 {
-                    make d = diags::Diag.err(e::Err.TypeMismatch, ex.*.range !, "wrong number of arguments")
-                    d.label("`unwrap` takes no arguments, found " + ex.*.args.len().to_str())
-                    this.diag.*.report(d)
-                }
-
-                this.out.call_exprs.push(idx)
-
-                if rk == ty::TyKind.Optional {
-                    this.out.call_names.push("__quip_builtin.opt.unwrap")
-                } else {
-                    this.out.call_names.push("__quip_builtin.fal.unwrap")
-                }
-
-                make inner = this.tys.*.elem_of(recv_ty)
-
-                if inner != 0 {
-                    return inner
-                }
-
-                return this.fresh()
-            }
-        }
 
         // built-in attached functions of `str` and dynamic arrays
         make builtin = this.check_builtin_call(body, idx, ex, cal, recv_ty)
@@ -2964,11 +3018,11 @@ make type Checker {
             return builtin
         }
 
-        make recv_name = this.type_name_of(recv_ty)
-        make method = cal.*.name !
+        make recv_name = this.attached_func_owner_name(recv_ty)
+        make attached_func = cal.*.name !
 
         // 1. attached function declared in this module: check its full signature locally
-        make found = this.symbols.find_attached_func(recv_name.copy(), method.copy())
+        make found = this.symbols.find_attached_func(recv_name.copy(), attached_func.copy())
 
         if found < this.module.*.attached_funcs.len() {
             return this.resolve_local_attached(body, idx, ex, found)
@@ -2976,7 +3030,7 @@ make type Checker {
 
         if this.tys.*.kind_of(recv_ty) == ty::TyKind.Ptr {
             make pointee_name = this.type_name_of(this.tys.*.elem_of(recv_ty))
-            found = this.symbols.find_attached_func(pointee_name, method.copy())
+            found = this.symbols.find_attached_func(pointee_name, attached_func.copy())
 
             if found < this.module.*.attached_funcs.len() {
                 return this.resolve_local_attached(body, idx, ex, found)
@@ -2986,7 +3040,7 @@ make type Checker {
         // 2. attached function declared in a dependency: resolve it by (receiver type, name) from
         //    the accumulated registry, check arity, target the type-mangled symbol and use the
         //    portable return type
-        make sfound = this.symbols.find_attached_sig(recv_name.copy(), method.copy())
+        make sfound = this.symbols.find_attached_sig(recv_name.copy(), attached_func.copy())
 
         if sfound < this.sigs.*.len() {
             return this.resolve_sig_attached(body, idx, ex, sfound)
@@ -2994,17 +3048,20 @@ make type Checker {
 
         if this.tys.*.kind_of(recv_ty) == ty::TyKind.Ptr {
             make pointee_name = this.type_name_of(this.tys.*.elem_of(recv_ty))
-            sfound = this.symbols.find_attached_sig(pointee_name, method.copy())
+            sfound = this.symbols.find_attached_sig(pointee_name, attached_func.copy())
 
             if sfound < this.sigs.*.len() {
                 return this.resolve_sig_attached(body, idx, ex, sfound)
             }
         }
 
+        make generic = this.generic_attached_func_call(body, idx, ex, cal, recv_ty)
+        if generic != ty::TY_AUTO { return generic }
+
         // 3. the receiver's type could not be resolved (e.g. an unknown field access): accept the
         //    call only when exactly one attached function with that name is declared anywhere
         if recv_name.len() == 0 {
-            make ufound = this.symbols.find_unique_sig(method.copy())
+            make ufound = this.symbols.find_unique_sig(attached_func.copy())
 
             if ufound < this.sigs.*.len() {
                 return this.resolve_sig_attached(body, idx, ex, ufound)
@@ -3018,9 +3075,9 @@ make type Checker {
         }
 
         make d = diags::Diag.err(e::Err.UnknownAttachedFunc, range, "unknown attached function")
-        d.label("no attached function named `" + method + "` for `" + recv_name + "` Type")
-        context::attach_field_context(this.structs, d.*.pin, recv_name.copy(), method.copy())
-        d.help("check the method name and receiver type, and import the module that defines the method")
+        d.label("no attached function named `" + attached_func + "` for `" + recv_name + "` Type")
+        context::attach_field_context(this.structs, d.*.pin, recv_name.copy(), attached_func.copy())
+        d.help("check the attached function name and receiver type, and import the module that defines the attached function")
         this.diag.*.report(d)
         return ty::TY_ERROR
     }
@@ -3037,7 +3094,7 @@ make type Checker {
             recv_ty = this.resolve(this.tys.*.elem_of(recv_ty))
         }
 
-        make method = cal.*.name !
+        make attached_func = cal.*.name !
         make is_str = this.tys.*.kind_of(recv_ty) == ty::TyKind.Str || this.tys.*.kind_of(recv_ty) == ty::TyKind.Text
         make is_arr = this.tys.*.kind_of(recv_ty) == ty::TyKind.Array
 
@@ -3045,10 +3102,10 @@ make type Checker {
             return ty::TY_AUTO
         }
 
-        if is_arr && method == "copy" {
+        if is_arr && attached_func == "copy" {
             make owner = this.type_name_of(recv_ty)
 
-            if this.symbols.find_attached_func(owner.copy(), method.copy()) < this.module.*.attached_funcs.len() || this.symbols.find_attached_sig(owner, method.copy()) < this.sigs.*.len() { return ty::TY_AUTO }
+            if this.symbols.find_attached_func(owner.copy(), attached_func.copy()) < this.module.*.attached_funcs.len() || this.symbols.find_attached_sig(owner, attached_func.copy()) < this.sigs.*.len() { return ty::TY_AUTO }
 
             make elem = this.resolve(this.tys.*.elem_of(recv_ty))
             make kind = this.tys.*.kind_of(elem)
@@ -3073,10 +3130,10 @@ make type Checker {
         make ret = ty::TY_VOID
         make want_args: uint = 0
 
-        if method == "len" {
+        if attached_func == "len" {
             sym = "len"
             ret = ty::TY_UINT
-        } elif method == "push" {
+        } elif attached_func == "push" {
             this.reject_const_mutation(body, cal.*.lhs)
             want_args = 1
 
@@ -3109,7 +3166,7 @@ make type Checker {
                     }
                 }
             }
-        } elif method == "pop" && is_arr {
+        } elif attached_func == "pop" && is_arr {
             this.reject_const_mutation(body, cal.*.lhs)
             sym = "arr.pop"
             ret = this.tys.*.elem_of(recv_ty)
@@ -3129,6 +3186,234 @@ make type Checker {
         return ret
     }
 
+    // Structural matching binds type parameters from the receiver, never from attached function names.
+    @this
+    make match_attached_func_type (pattern: hir::HirTypeSig, actual: uint, names: ref<str[]>, bindings: ref<uint[]>, depth: uint) -> bool {
+        if depth > 64 { return false }
+        make id = this.resolve(actual)
+        make kind = this.tys.*.kind_of(id)
+        if pattern.is_fallible {
+            if kind != ty::TyKind.Fallible { return false }
+            pattern.is_fallible = false
+            return this.match_attached_func_type(pattern, this.tys.*.elem_of(id), names, bindings, depth + 1)
+        }
+        if pattern.is_optional {
+            if kind != ty::TyKind.Optional { return false }
+            pattern.is_optional = false
+            return this.match_attached_func_type(pattern, this.tys.*.elem_of(id), names, bindings, depth + 1)
+        }
+        if pattern.is_array {
+            if kind != ty::TyKind.Array { return false }
+            pattern.is_array = false
+            return this.match_attached_func_type(pattern, this.tys.*.elem_of(id), names, bindings, depth + 1)
+        }
+        if pattern.is_ptr || pattern.is_ref {
+            make wanted = ty::TyKind.Ptr
+            if pattern.is_ref { wanted = ty::TyKind.Ref pattern.is_ref = false }
+            else { pattern.is_ptr = false }
+            if kind != wanted { return false }
+            return this.match_attached_func_type(pattern, this.tys.*.elem_of(id), names, bindings, depth + 1)
+        }
+        if pattern.name == "ptr" || pattern.name == "owned" || pattern.name == "ref" {
+            make wanted = ty::TyKind.Ptr
+            if pattern.name == "owned" { wanted = ty::TyKind.Owned }
+            if pattern.name == "ref" { wanted = ty::TyKind.Ref }
+            if kind != wanted || pattern.args.len() != 1 { return false }
+            return this.match_attached_func_type(pattern.args[0], this.tys.*.elem_of(id), names, bindings, depth + 1)
+        }
+        make i: uint = 0
+        while i < names.*.len() {
+            if pattern.name == names.*[i] && pattern.args.len() == 0 {
+                if kind == ty::TyKind.Infer || kind == ty::TyKind.Error { return false }
+                if bindings.*[i] == ty::TY_ERROR { bindings.*[i] = id return true }
+                return bindings.*[i] == id
+            }
+            i++
+        }
+        if pattern.name == "tuple" || pattern.name == "variant" {
+            make wanted = ty::TyKind.Tuple
+            if pattern.name == "variant" { wanted = ty::TyKind.Variant }
+            if kind != wanted { return false }
+            make args = this.tys.*.args_of(id)
+            if pattern.args.len() != args.len() { return false }
+            i = 0
+            while i < args.len() {
+                if !this.match_attached_func_type(pattern.args[i], args[i], names, bindings, depth + 1) { return false }
+                i++
+            }
+            return true
+        }
+        if pattern.prim != ty::TY_ERROR { return pattern.prim == id }
+        return pattern.name == this.type_name_of(id)
+    }
+
+    @this
+    make bind_attached_func_type (pattern: hir::HirTypeSig, names: ref<str[]>, bindings: ref<uint[]>) -> uint {
+        make i: uint = 0
+        make id = ty::TY_ERROR
+        while i < names.*.len() {
+            if pattern.name == names.*[i] { id = bindings.*[i] break }
+            i++
+        }
+        if id == ty::TY_ERROR && pattern.args.len() > 0 {
+            make arguments: uint[] = []
+            for argument : pattern.args { arguments.push(this.bind_attached_func_type(argument, names, bindings)) }
+            if pattern.name == "ptr" { id = this.tys.*.wrap(ty::TyKind.Ptr, arguments[0]) }
+            elif pattern.name == "ref" { id = this.tys.*.wrap(ty::TyKind.Ref, arguments[0]) }
+            elif pattern.name == "owned" { id = this.tys.*.wrap(ty::TyKind.Owned, arguments[0]) }
+            elif pattern.name == "variant" { id = this.tys.*.variant(arguments) }
+            elif pattern.name == "tuple" { id = this.tys.*.intern(ty::Ty { kind = ty::TyKind.Tuple, args = arguments }) }
+        }
+        if id == ty::TY_ERROR {
+            make plain = hir::HirTypeSig { prim = pattern.prim, name = pattern.name.copy() }
+            id = this.sig_type_of(plain.pin)
+        }
+        if pattern.is_ref { id = this.tys.*.wrap(ty::TyKind.Ref, id) }
+        if pattern.is_ptr { id = this.tys.*.wrap(ty::TyKind.Ptr, id) }
+        if pattern.is_array { id = this.tys.*.wrap(ty::TyKind.Array, id) }
+        if pattern.is_optional { id = this.tys.*.wrap(ty::TyKind.Optional, id) }
+        if pattern.is_fallible { id = this.tys.*.wrap(ty::TyKind.Fallible, id) }
+        return id
+    }
+
+    // Use canonical type identities, not diagnostic display names, in instance keys.
+    @this
+    make attached_func_type_key (signature: ref<hir::HirTypeSig>) -> str {
+        make key = signature.*.prim.to_str() + "_" + signature.*.name.len().to_str() + "_"
+        make digits: str = "0123456789abcdef"
+        make i: uint = 0
+        while i < signature.*.name.len() {
+            @unsafe make byte: u8 = signature.*.name[i]
+            key.push(digits[byte / 16])
+            key.push(digits[byte % 16])
+            i++
+        }
+        if signature.*.is_ref { key = key + "r" }
+        if signature.*.is_ptr { key = key + "p" }
+        if signature.*.is_array { key = key + "a" }
+        if signature.*.is_optional { key = key + "o" }
+        if signature.*.is_fallible { key = key + "f" }
+        for argument : signature.*.args {
+            make nested = this.attached_func_type_key(argument.pin)
+            key = key + "_" + nested.len().to_str() + "_" + nested
+        }
+        return key
+    }
+
+    // Portable concrete types keep requests independent of a unit's interner IDs.
+    @this
+    make attached_func_argument (actual: uint) -> hir::HirTypeSig {
+        make id = this.resolve(actual)
+        make kind = this.tys.*.kind_of(id)
+        make result = hir::HirTypeSig {}
+        if kind == ty::TyKind.Optional || kind == ty::TyKind.Fallible || kind == ty::TyKind.Array {
+            result = this.attached_func_argument(this.tys.*.elem_of(id))
+            if kind == ty::TyKind.Optional { result.is_optional = true }
+            if kind == ty::TyKind.Fallible { result.is_fallible = true }
+            if kind == ty::TyKind.Array { result.is_array = true }
+        } elif kind == ty::TyKind.Ptr || kind == ty::TyKind.Ref || kind == ty::TyKind.Owned {
+            result.name = "ptr"
+            if kind == ty::TyKind.Ref { result.name = "ref" }
+            if kind == ty::TyKind.Owned { result.name = "owned" }
+            result.args.push(this.attached_func_argument(this.tys.*.elem_of(id)))
+        } elif kind == ty::TyKind.Tuple || kind == ty::TyKind.Variant {
+            result.name = "tuple"
+            if kind == ty::TyKind.Variant { result.name = "variant" }
+            make args = this.tys.*.args_of(id)
+            for argument : args { result.args.push(this.attached_func_argument(argument)) }
+        } elif kind == ty::TyKind.Func {
+            result.name = "fn"
+            result.args.push(this.attached_func_argument(this.tys.*.elem_of(id)))
+            make args = this.tys.*.args_of(id)
+            for argument : args { result.args.push(this.attached_func_argument(argument)) }
+        } elif kind == ty::TyKind.Adt { result.name = this.adt_name(id) }
+        else { result.prim = id result.name = this.ty_name(id) }
+        return result
+    }
+
+    @this
+    make generic_attached_func_call (body: ref<hir::HirBody>, idx: uint, ex: ref<hir::HirExpr>, cal: ref<hir::HirExpr>, receiver: uint) -> uint {
+        make found = this.sigs.*.len()
+        make selected: uint[] = []
+        make si: uint = 0
+        while si < this.sigs.*.len() {
+            make signature = this.sigs.*[si].pin
+            if signature.*.generics.len() == 0 || signature.*.name != cal.*.name || !signature.*.has_this || signature.*.param_tys.len() == 0 { si++ continue }
+            make bindings: uint[] = []
+            for name : signature.*.generics { bindings.push(ty::TY_ERROR) }
+            make pattern = signature.*.param_tys[0].copy()
+            // Strip exactly the implicit reference, retaining references in the receiver pattern.
+            if !signature.*.receiver_by_value {
+                if pattern.name == "ref" && pattern.args.len() == 1 { pattern = pattern.args[0].copy() }
+                else { pattern.is_ref = false }
+            }
+            make actual = this.resolve(receiver)
+            if !signature.*.receiver_by_value && this.tys.*.kind_of(actual) == ty::TyKind.Ref { actual = this.tys.*.elem_of(actual) }
+            if this.match_attached_func_type(pattern, actual, signature.*.generics.pin, bindings.pin, 0) {
+                if found < this.sigs.*.len() {
+                    this.diag.*.report(diags::Diag.err(e::Err.TypeMismatch, cal.*.range.copy(), "ambiguous generic attached function"))
+                    return ty::TY_ERROR
+                }
+                found = si
+                selected = bindings
+            }
+            si++
+        }
+        if found == this.sigs.*.len() { return ty::TY_AUTO }
+        make sig = this.sigs.*[found].pin
+        if sig.*.needs_caller { this.out.caller_exprs.push(idx) }
+        for binding : selected.iter() {
+            if binding == ty::TY_ERROR {
+                this.diag.*.report(diags::Diag.err(e::Err.TypeMismatch, cal.*.range.copy(), "cannot infer all attached function type parameters from receiver"))
+                return ty::TY_ERROR
+            }
+        }
+        this.require_pure(sig.*.is_pure, cal.*.range.copy())
+        facts::require_unsafe_origin(this.unsafe_depth, this.out.semantic_checks.pin, sig.*.is_unsafe, cal.*.range.copy(), sig.*.path.copy(), sig.*.source, sig.*.name_span.copy())
+        if sig.*.receiver_by_value {
+            this.out.value_receiver_exprs.push(idx)
+            this.note_use(cal.*.lhs, receiver, UseKind.Move)
+        }
+        else { this.reject_const_mutation(body, cal.*.lhs) }
+        if ex.*.args.len() + 1 != sig.*.param_count {
+            this.diag.*.report(diags::Diag.err(e::Err.TypeMismatch, ex.*.range.copy(), "wrong number of arguments for generic attached function"))
+        }
+        make ai: uint = 0
+        make arg_start = this.out.abi_arg_types.len()
+        while ai < ex.*.args.len() {
+            make actual = this.check_expr(body, ex.*.args[ai], UseKind.Copy)
+            make expected = actual
+            if ai + 1 < sig.*.param_tys.len() {
+                expected = this.bind_attached_func_type(sig.*.param_tys[ai + 1].copy(), sig.*.generics.pin, selected.pin)
+                if this.unify(expected, actual) == ty::TY_ERROR {
+                    this.diag.*.report(diags::Diag.err(e::Err.TypeMismatch, body.*.exprs[ex.*.args[ai]].range.copy(), "mismatched generic attached function argument type"))
+                }
+            }
+            this.out.abi_arg_types.push(expected)
+            this.out.abi_arg_aggs.push(this.type_is_aggregate(expected))
+            ai++
+        }
+        make request = hir::HirAttachedFuncRequest { symbol = sig.*.symbol.copy() + "__generic" }
+        for binding : selected.iter() {
+            make argument = this.attached_func_argument(binding)
+            make spelling = this.attached_func_type_key(argument.pin)
+            request.symbol = request.symbol + "_" + spelling.len().to_str() + "_" + spelling
+            request.arguments.push(argument)
+        }
+        this.out.call_exprs.push(idx)
+        this.out.call_names.push(request.symbol.copy())
+        this.out.abi_exprs.push(idx)
+        this.out.abi_arg_starts.push(arg_start)
+        this.out.abi_arg_counts.push(ex.*.args.len())
+        make returned = this.bind_attached_func_type(sig.*.ret_ty.copy(), sig.*.generics.pin, selected.pin)
+        this.out.abi_ret_aggs.push(this.type_is_aggregate(returned))
+        // Only this signature's request buffer grows; no signature or payload
+        // references point into that buffer. The registry itself stays fixed.
+        @unsafe make queue: ptr<hir::HirAttachedSig> = this.sigs.*[found].pin
+        @unsafe enqueue_attached_func_request(queue, request)
+        return returned
+    }
+
     // resolve an attached call whose function is declared in this module: verify the argument
     // count against the declared parameters, type-check each written argument and return the
     // declared return type
@@ -3140,9 +3425,17 @@ make type Checker {
         this.require_pure_function(f, body.*.exprs[ex.*.lhs].range.copy())
         facts::require_unsafe_local(this.unsafe_depth, this.out.semantic_checks.pin, f, body.*.exprs[ex.*.lhs].range.copy())
         make params = f.*.body.param_count
+        if f.*.needs_caller { params = params - 1 this.out.caller_exprs.push(idx) }
         make has_this = f.*.has_this
 
-        if has_this { this.reject_const_mutation(body, body.*.exprs[ex.*.lhs].lhs) }
+        if has_this {
+            if f.*.receiver_by_value {
+                this.out.value_receiver_exprs.push(idx)
+                make receiver_expr = body.*.exprs[ex.*.lhs].lhs
+                this.note_use(receiver_expr, this.out.expr_tys[receiver_expr], UseKind.Move)
+            }
+            else { this.reject_const_mutation(body, body.*.exprs[ex.*.lhs].lhs) }
+        }
 
         make expect_n = params
 
@@ -3154,8 +3447,8 @@ make type Checker {
             make d = diags::Diag.err(e::Err.TypeMismatch, ex.*.range !, "wrong number of arguments")
             make temp = "found " + ex.*.args.len().to_str() + " arguments, expected " + expect_n.to_str()
             d.label(temp)
-            d.attach(diags::Label.create(util::Range.of(f.*.name_span.start, f.*.name_span.end), "method is declared here"))
-            d.help("match the method's parameters; its receiver is passed implicitly")
+            d.attach(diags::Label.create(util::Range.of(f.*.name_span.start, f.*.name_span.end), "attached function is declared here"))
+            d.help("match the attached function's parameters; its receiver is passed implicitly")
             this.diag.*.report(d)
         }
 
@@ -3172,13 +3465,17 @@ make type Checker {
             make param_idx = ai + param_offset
 
             if param_idx < params && param_idx < callee.*.locals.len() {
-                make arg_ty = this.check_expr(body, ex.*.args[ai], UseKind.Copy)
                 make param = callee.*.locals[param_idx].pin
+                make expect = ty::TY_ERROR
 
                 if param.*.has_ty {
-                    make expect = this.lower_type(callee, param.*.ty)
+                    expect = this.lower_type(callee, param.*.ty)
                     this.check_anonymous_fields(body, ex.*.args[ai], expect)
+                }
 
+                make arg_ty = this.check_expr(body, ex.*.args[ai], UseKind.Copy)
+
+                if param.*.has_ty {
                     if this.unify(expect, arg_ty) == ty::TY_ERROR {
                         make arg = body.*.exprs[ex.*.args[ai]].pin
                         make d = diags::Diag.err(e::Err.TypeMismatch, arg.*.range !, "mismatched types")
@@ -3205,13 +3502,19 @@ make type Checker {
     @this
     make resolve_sig_attached (body: ref<hir::HirBody>, idx: uint, ex: ref<hir::HirExpr>, sfound: uint) -> uint {
         make sig = this.sigs.*[sfound].pin
+        if sig.*.needs_caller { this.out.caller_exprs.push(idx) }
         this.require_pure(sig.*.is_pure, body.*.exprs[ex.*.lhs].range.copy())
         facts::require_unsafe_origin(this.unsafe_depth, this.out.semantic_checks.pin, sig.*.is_unsafe, body.*.exprs[ex.*.lhs].range.copy(), sig.*.path.copy(), sig.*.source, sig.*.name_span.copy())
 
         make expect_n = sig.*.param_count
 
         if sig.*.has_this && expect_n > 0 {
-            this.reject_const_mutation(body, body.*.exprs[ex.*.lhs].lhs)
+            if sig.*.receiver_by_value {
+                this.out.value_receiver_exprs.push(idx)
+                make receiver_expr = body.*.exprs[ex.*.lhs].lhs
+                this.note_use(receiver_expr, this.out.expr_tys[receiver_expr], UseKind.Move)
+            }
+            else { this.reject_const_mutation(body, body.*.exprs[ex.*.lhs].lhs) }
             expect_n = expect_n - 1
         }
 
@@ -3221,7 +3524,7 @@ make type Checker {
             d.label(temp)
             make temp1 = "attached function `" + sig.*.name + "` on `" + sig.*.type_name + "` takes " + expect_n.to_str() + " argument(s)"
             context::attach_origin(d.*.pin, sig.*.path.copy(), sig.*.source, sig.*.name_span.copy(), temp1)
-            d.help("match this method's parameter count; the receiver is supplied implicitly")
+            d.help("match this attached function's parameter count; the receiver is supplied implicitly")
             this.diag.*.report(d)
         }
 
@@ -3234,19 +3537,24 @@ make type Checker {
         make ai: uint = 0
 
         while ai < ex.*.args.len() {
-            make arg_ty = this.check_expr(body, ex.*.args[ai], UseKind.Copy)
             make param_idx = ai + param_offset
-            make abi_ty = arg_ty
+            make abi_ty = ty::TY_ERROR
 
             if param_idx < sig.*.param_tys.len() {
                 abi_ty = this.sig_type_of(sig.*.param_tys[param_idx].pin)
                 this.check_anonymous_fields(body, ex.*.args[ai], abi_ty)
+            }
 
+            make arg_ty = this.check_expr(body, ex.*.args[ai], UseKind.Copy)
+
+            if param_idx >= sig.*.param_tys.len() { abi_ty = arg_ty }
+
+            if param_idx < sig.*.param_tys.len() {
                 if this.tys.*.kind_of(this.resolve(arg_ty)) == ty::TyKind.Fallible
                     && this.unify(abi_ty, arg_ty) == ty::TY_ERROR {
                     make d = diags::Diag.err(e::Err.TypeMismatch, body.*.exprs[ex.*.args[ai]].range.copy(), "handle a fallible argument with catch or unwrap")
                     context::attach_origin(d.*.pin, sig.*.path.copy(), sig.*.source, sig.*.param_tys[param_idx].span.copy(), "this parameter requires a non-fallible value")
-                    d.help("handle the error before passing the result to this method")
+                    d.help("handle the error before passing the result to this attached function")
                     this.diag.*.report(d)
                 }
             }
@@ -3636,7 +3944,21 @@ make type Checker {
                 i = i + 1
             }
 
-            if !supplied && !has_default && !empty_array {
+            make duplicate = false
+            make seen: uint = 0
+
+            while seen < this.out.field_checks.len() {
+                make prior_name = this.out.field_checks[seen].name.copy()
+                make prior_range = this.out.field_checks[seen].range.copy()
+
+                if prior_name == name.copy() && prior_range.start.start == ex.*.range.start.start && prior_range.end.end == ex.*.range.end.end {
+                    duplicate = true
+                }
+
+                seen = seen + 1
+            }
+
+            if !supplied && !has_default && !empty_array && !duplicate {
                 this.out.field_checks.push(facts::FieldCheck { range = ex.*.range.copy(), name = name, owner = owner })
             }
 
@@ -3678,6 +4000,7 @@ make type Checker {
         if expression.*.kind != hir::HirExprKind.Constructor || expression.*.name.len() > 0 { return }
         if kind != ty::TyKind.Adt { return }
 
+        this.note_anon_ctor(index, base)
         make name = this.adt_name(base)
         make local = this.symbols.find_struct(name.copy())
         this.check_required_fields(body, expression, local, this.symbols.find_struct_sig(name.copy()))
@@ -3745,10 +4068,65 @@ make type Checker {
         }
     }
 
-    // a constructor validates its fields against the type's declaration: a named field must
-    // exist, and every value must unify with the declared field type
     @this
-    make check_constructor (body: ref<hir::HirBody>, ex: ref<hir::HirExpr>) -> uint {
+    make note_anon_ctor (index: uint, id: uint) {
+        make i: uint = 0
+
+        while i < this.anon_ctor_exprs.len() {
+            if this.anon_ctor_exprs[i] == index { return }
+
+            i = i + 1
+        }
+
+        this.anon_ctor_exprs.push(index)
+        this.anon_ctor_tys.push(id)
+    }
+
+    @this
+    make anon_ctor_ty (index: uint) -> uint {
+        make i: uint = 0
+
+        while i < this.anon_ctor_exprs.len() {
+            if this.anon_ctor_exprs[i] == index { return this.anon_ctor_tys[i] }
+
+            i = i + 1
+        }
+
+        return ty::TY_ERROR
+    }
+
+    @this
+    make report_private_field (owner: str, field: str, range: util::Range, decl: util::Span) {
+        make d = diags::Diag.err(e::Err.PrivateField, range, "field `" + field + "` of type `" + owner + "` is private")
+        d.label("cannot initialize a private field from outside its type")
+
+        if decl.end > decl.start {
+            d.attach(diags::Label.create(util::Range.of(decl.start, decl.end), "field `" + field + "` declared here"))
+        }
+
+        d.help("set this field inside the type, or mark the field `@pub`")
+        this.diag.*.report(d)
+    }
+
+    @this
+    make report_field_mismatch (range: util::Range, field: str, got: uint, expected: uint, owner: str, decl: util::Span) {
+        make d = diags::Diag.err(e::Err.TypeMismatch, range, "type mismatch in field `" + field + "`")
+        d.label("found `" + this.ty_name(got) + "` here")
+
+        context::attach_field_context(this.structs, d.*.pin, owner.copy(), field.copy())
+
+        if decl.end > decl.start && this.symbols.find_struct_sig(owner.copy()) >= this.structs.*.len() {
+            d.attach(diags::Label.create(util::Range.of(decl.start, decl.end), "field `" + field + "` declared here"))
+        }
+        d.note("this field requires `" + this.ty_name(expected) + "`")
+        d.help("initialize the field with a value of the declared type")
+        this.diag.*.report(d)
+    }
+
+    // A constructor validates its fields against the type's declaration. Named
+    // fields match by name. Bare values match fields in declaration order.
+    @this
+    make check_constructor (body: ref<hir::HirBody>, ex: ref<hir::HirExpr>, index: uint) -> uint {
         // strip a namespace prefix (`ns::Type { }` -> look up `Type`):
         // find the last `::` separator and use the segment after it as the plain type name
         make raw_name = ex.*.name !
@@ -3805,7 +4183,7 @@ make type Checker {
             if this.symbols.namespace_has_type(nsi, plain_name.copy()) {
                 id = this.intern_imported_type(nsi, plain_name.copy())
                 sid = this.module.*.structs.len()
-                ssid = this.symbols.find_struct_sig(plain_name)
+                ssid = this.symbols.find_struct_sig(plain_name.copy())
             }
         }
 
@@ -3816,23 +4194,49 @@ make type Checker {
             if sid >= this.module.*.structs.len() { ssid = this.symbols.find_struct_sig(owner) }
         }
 
+        // `.{ ... }` has no written type. The surrounding declaration, return, or
+        // argument supplies it before this expression is checked.
+        if ex.*.name.len() == 0 {
+            make expected = this.resolve(this.anon_ctor_ty(index))
+
+            if this.tys.*.kind_of(expected) == ty::TyKind.Adt {
+                id = expected
+                plain_name = this.adt_name(id)
+                sid = this.symbols.find_struct(plain_name.copy())
+                ssid = this.structs.*.len()
+
+                if sid >= this.module.*.structs.len() { ssid = this.symbols.find_struct_sig(plain_name.copy()) }
+            }
+        }
+
         if id != ty::TY_ERROR { this.check_required_fields(body, ex, sid, ssid) }
 
         make fi: uint = 0
 
         while fi < ex.*.args.len() {
-            make arg_ty = this.check_expr(body, ex.*.args[fi], UseKind.Copy)
-            make arg_ex = body.*.exprs[ex.*.args[fi]].pin
+            make arg_range = body.*.exprs[ex.*.args[fi]].range.copy()
             make fname: str = ""
 
-            if fi < ex.*.field_names.len() {
-                fname = ex.*.field_names[fi] !
-            }
+            if fi < ex.*.field_names.len() { fname = ex.*.field_names[fi] ! }
+
+            make fty = ty::TY_ERROR
+            make found = false
+            make field_name = fname.copy()
+            make field_pub = true
+            make field_unsafe = false
+            make field_span = util::Span {}
+            make field_owner: str = ""
+            make local_struct = false
+            make shown = plain_name.copy()
+
+            if ex.*.name.len() > 0 { shown = ex.*.name ! }
 
             if id != ty::TY_ERROR && sid < this.module.*.structs.len() {
+                local_struct = true
                 make s = this.module.*.structs[sid].pin
-                make fty = ty::TY_ERROR
-                make found = false
+                field_owner = s.*.name.copy()
+
+                if s.*.declaration_name.len() > 0 { shown = s.*.declaration_name.copy() }
 
                 if fname.len() > 0 {
                     make dj: uint = 0
@@ -3842,51 +4246,42 @@ make type Checker {
 
                         if f.*.name == fname {
                             found = true
-                            facts::require_unsafe(this.unsafe_depth, this.out.semantic_checks.pin, f.*.is_unsafe, arg_ex.*.range.copy())
+                            field_name = f.*.name.copy()
+                            field_pub = f.*.is_pub
+                            field_unsafe = f.*.is_unsafe
+                            field_span = f.*.name_span.copy()
 
-                            if f.*.has_ty {
-                                fty = this.lower_type(s.*.body.pin, f.*.ty)
-                            }
+                            if f.*.has_ty { fty = this.lower_type(s.*.body.pin, f.*.ty) }
                         }
 
                         dj = dj + 1
                     }
 
                     if !found {
-                        make d = diags::Diag.err(e::Err.UnknownField, ex.*.range !, "unknown field")
-                        d.label("no field named `" + fname + "` is declared on type `" + (ex.*.name !) + "`")
+                        make d = diags::Diag.err(e::Err.UnknownField, arg_range.copy(), "unknown field")
+                        d.label("no field named `" + fname + "` is declared on type `" + shown + "`")
                         this.diag.*.report(d)
                     }
                 } elif fi < s.*.fields.len() {
                     make f = s.*.fields[fi].pin
                     found = true
-                    facts::require_unsafe(this.unsafe_depth, this.out.semantic_checks.pin, f.*.is_unsafe, arg_ex.*.range.copy())
+                    field_name = f.*.name.copy()
+                    field_pub = f.*.is_pub
+                    field_unsafe = f.*.is_unsafe
+                    field_span = f.*.name_span.copy()
 
-                    if f.*.has_ty {
-                        fty = this.lower_type(s.*.body.pin, f.*.ty)
-                    }
-                }
-
-                if found && fty != ty::TY_ERROR {
-                    this.check_anonymous_fields(body, ex.*.args[fi], fty)
-
-                    if this.unify(fty, arg_ty) == ty::TY_ERROR {
-                        make d = diags::Diag.err(e::Err.TypeMismatch, arg_ex.*.range !, "mismatched types")
-                        d.label("found `" + this.ty_name(arg_ty) + "` here")
-                        make field_name = fname.copy()
-
-                        if field_name.len() == 0 && fi < s.*.fields.len() { field_name = s.*.fields[fi].name.copy() }
-
-                        context::attach_field_context(this.structs, d.*.pin, s.*.name.copy(), field_name)
-                        d.note("this field requires `" + this.ty_name(fty) + "` according to its declaration")
-                        d.help("initialize the field with a value of the declared type")
-                        this.diag.*.report(d)
-                    }
+                    if f.*.has_ty { fty = this.lower_type(s.*.body.pin, f.*.ty) }
+                } else {
+                    make d = diags::Diag.err(e::Err.UnknownField, arg_range.copy(), "extra field initializer")
+                    d.label("type `" + shown + "` declares " + s.*.fields.len().to_str() + " fields")
+                    d.help("initialize fields in declaration order, or name each field")
+                    this.diag.*.report(d)
                 }
             } elif id != ty::TY_ERROR && ssid < this.structs.*.len() {
                 make ss = this.structs.*[ssid].pin
-                make fty = ty::TY_ERROR
-                make found = false
+                field_owner = ss.*.name.copy()
+
+                if ss.*.display_name.len() > 0 { shown = ss.*.display_name.copy() }
 
                 if fname.len() > 0 {
                     make dj: uint = 0
@@ -3896,8 +4291,10 @@ make type Checker {
 
                         if f.*.name == fname {
                             found = true
-                            facts::require_unsafe(this.unsafe_depth, this.out.semantic_checks.pin, f.*.is_unsafe, arg_ex.*.range.copy())
-                            facts::record_field_access(this.out.semantic_checks.pin, ss.*.name.copy(), fname.copy(), arg_ex.*.range.copy())
+                            field_name = f.*.name.copy()
+                            field_pub = f.*.is_pub
+                            field_unsafe = f.*.is_unsafe
+                            field_span = f.*.name_span.copy()
                             fty = this.sig_type_of(f.*.ty.pin)
                         }
 
@@ -3905,33 +4302,43 @@ make type Checker {
                     }
 
                     if !found {
-                        make d = diags::Diag.err(e::Err.UnknownField, ex.*.range !, "unknown field")
-                        d.label("no field named `" + fname + "` is declared on type `" + (ex.*.name !) + "`")
+                        make d = diags::Diag.err(e::Err.UnknownField, arg_range.copy(), "unknown field")
+                        d.label("no field named `" + fname + "` is declared on type `" + shown + "`")
                         this.diag.*.report(d)
                     }
                 } elif fi < ss.*.fields.len() {
                     make f = ss.*.fields[fi].pin
                     found = true
-                    facts::require_unsafe(this.unsafe_depth, this.out.semantic_checks.pin, f.*.is_unsafe, arg_ex.*.range.copy())
-                    facts::record_field_access(this.out.semantic_checks.pin, ss.*.name.copy(), f.*.name.copy(), arg_ex.*.range.copy())
+                    field_name = f.*.name.copy()
+                    field_pub = f.*.is_pub
+                    field_unsafe = f.*.is_unsafe
+                    field_span = f.*.name_span.copy()
                     fty = this.sig_type_of(f.*.ty.pin)
+                } else {
+                    make d = diags::Diag.err(e::Err.UnknownField, arg_range.copy(), "extra field initializer")
+                    d.label("type `" + shown + "` declares " + ss.*.fields.len().to_str() + " fields")
+                    d.help("initialize fields in declaration order, or name each field")
+                    this.diag.*.report(d)
+                }
+            }
+
+            if found && fty != ty::TY_ERROR { this.check_anonymous_fields(body, ex.*.args[fi], fty) }
+
+            make arg_ty = this.check_expr(body, ex.*.args[fi], UseKind.Copy)
+
+            if found {
+                facts::require_unsafe(this.unsafe_depth, this.out.semantic_checks.pin, field_unsafe, arg_range.copy())
+
+                if local_struct {
+                    if !field_pub && this.struct_owner != field_owner.copy() {
+                        this.report_private_field(shown.copy(), field_name.copy(), arg_range.copy(), field_span.copy())
+                    }
+                } else {
+                    facts::record_field_access(this.out.semantic_checks.pin, field_owner.copy(), field_name.copy(), arg_range.copy())
                 }
 
-                if found && fty != ty::TY_ERROR {
-                    this.check_anonymous_fields(body, ex.*.args[fi], fty)
-
-                    if this.unify(fty, arg_ty) == ty::TY_ERROR {
-                        make d = diags::Diag.err(e::Err.TypeMismatch, arg_ex.*.range !, "mismatched types")
-                        d.label("found `" + this.ty_name(arg_ty) + "` here")
-                        make field_name = fname.copy()
-
-                        if field_name.len() == 0 && fi < ss.*.fields.len() { field_name = ss.*.fields[fi].name.copy() }
-
-                        context::attach_field_context(this.structs, d.*.pin, ss.*.name.copy(), field_name)
-                        d.note("this field requires `" + this.ty_name(fty) + "` according to its declaration")
-                        d.help("initialize the field with a value of the declared type")
-                        this.diag.*.report(d)
-                    }
+                if fty != ty::TY_ERROR && this.unify(fty, arg_ty) == ty::TY_ERROR {
+                    this.report_field_mismatch(arg_range.copy(), field_name.copy(), arg_ty, fty, field_owner.copy(), field_span.copy())
                 }
             }
 

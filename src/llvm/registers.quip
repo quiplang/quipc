@@ -37,25 +37,32 @@ make plan (body: ref<mir::MirBody>) -> bool[] {
 
 @pub
 make type Phi {
-    make block: uint = 0
-    make local: uint = 0
-    make value: ptr<any>
+    @pub {
+        make block: uint = 0
+        make local: uint = 0
+        make value: ptr<any>
+    }
+
 }
+
 @pub
 make type State {
-    @pub make enabled: bool[] = []
-    @pub make values: ptr<any>[] = []
-    make boolean: bool[] = []
-    make zeroes: ptr<any>[] = []
-    make entries: ptr<any>[] = []
-    make ends: ptr<any>[] = []
-    make exits: ptr<any>[] = []
-    make phis: Phi[] = []
-    make facts: flow::Graph = .{}
-    make count: uint = 0
-    @unsafe make word: ptr<any> = 0
-    @unsafe make bit: ptr<any> = 0
-    @unsafe make builder: ptr<any> = 0
+    @pub {
+        make enabled: bool[] = []
+        make values: ptr<any>[] = []
+        make boolean: bool[] = []
+        make zeroes: ptr<any>[] = []
+        make entries: ptr<any>[] = []
+        make ends: ptr<any>[] = []
+        make exits: ptr<any>[] = []
+        make phis: Phi[] = []
+        make facts: flow::Graph = .{}
+        make count: uint = 0
+        @unsafe make word: ptr<any> = 0
+        @unsafe make bit: ptr<any> = 0
+        @unsafe make builder: ptr<any> = 0
+    }
+
     make unnamed: str = ""
 
     @pub @this @unsafe

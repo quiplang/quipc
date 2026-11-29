@@ -463,10 +463,10 @@ make check_array_copy_return (function: ref<hir::HirFunc>, owner: str, returned:
 /// Checks array-copy declaration shape and uniqueness across the signature registry.
 @pub
 make check_array_copies (module: ref<hir::HirModule>, sigs: ref<hir::HirAttachedSig[]>, diag: ref<diags::Diagnostic>) -> void {
-    for method : module.*.attached_funcs {
-        if method.func < module.*.funcs.len() {
-            make function = module.*.funcs[method.func].pin
-            make owner = method.type_name.copy()
+    for attached_func : module.*.attached_funcs {
+        if attached_func.func < module.*.funcs.len() {
+            make function = module.*.funcs[attached_func.func].pin
+            make owner = attached_func.type_name.copy()
 
             if facts::is_array_copy(function, owner.copy()) {
                 if !function.*.has_this || function.*.body.param_count != 1 || !function.*.has_ret_ty {
@@ -550,7 +550,7 @@ make private_field (structs: ref<hir::HirStructSig[]>, diag: ref<diags::Diagnost
 // Record resolved imported field uses; visibility policy runs in check_uses.
 
 @pub
-make warn_import (tokens: ref<lexer::Token[]>, alias: str, span: util::Span, path: str, provides_methods: bool, diag: ref<diags::Diagnostic>) {
+make warn_import (tokens: ref<lexer::Token[]>, alias: str, span: util::Span, path: str, provides_attached_funcs: bool, diag: ref<diags::Diagnostic>) {
     if alias.len() == 0 || alias == "_" { return }
 
     // Count any other occurrence of the identifier conservatively, including
@@ -560,7 +560,7 @@ make warn_import (tokens: ref<lexer::Token[]>, alias: str, span: util::Span, pat
     }
 
     make warning = diags::Diag.warn(e::Warn.UnusedImport, util::Range.of(span.start, span.end), "unused import `" + alias + "`")
-    if provides_methods {
+    if provides_attached_funcs {
         warning.help("use a standalone import to register attached functions")
         diag.*.suggest_line(warning.*.pin, span.start, "@import \"" + path + "\"")
     } else {

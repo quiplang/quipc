@@ -220,10 +220,10 @@ make exports_of (program: ref<owned<ast::AST_Head>[]>, os: str) -> hir::HirExpor
                     }
 
                     if allocator {
-                        @unsafe make variable: ptr<ast::AST_Var> = node.*.var.unwrap()
+                        @unsafe make variable: ptr<ast::AST_Var> = node.*.var.ast_payload()
 
                         if variable.*.sig_type != none {
-                            @unsafe make sig: ptr<ast::AST_TypeSig> = variable.*.sig_type.unwrap()
+                            @unsafe make sig: ptr<ast::AST_TypeSig> = variable.*.sig_type.ast_payload()
                             make type_namespace: str = ""
 
                             while sig.*.is_namespace && sig.*.inner.len() > 0 {
@@ -252,16 +252,16 @@ make exports_of (program: ref<owned<ast::AST_Head>[]>, os: str) -> hir::HirExpor
 
                         ex.name = symbols::pub_var_name(node)
                         ex.is_type = true
-                        @unsafe make variable: ptr<ast::AST_Var> = node.*.var.unwrap()
+                        @unsafe make variable: ptr<ast::AST_Var> = node.*.var.ast_payload()
 
                         if variable.*.val != none {
-                            @unsafe make value: ptr<ast::AST_Head> = variable.*.val.unwrap()
+                            @unsafe make value: ptr<ast::AST_Head> = variable.*.val.ast_payload()
 
                             if value.*.expr != none {
-                                @unsafe make expression: ptr<ast::AST_Expr> = value.*.expr.unwrap()
+                                @unsafe make expression: ptr<ast::AST_Expr> = value.*.expr.ast_payload()
 
                                 if expression.*.type_sig != none {
-                                    @unsafe make target: ptr<ast::AST_TypeSig> = expression.*.type_sig.unwrap()
+                                    @unsafe make target: ptr<ast::AST_TypeSig> = expression.*.type_sig.ast_payload()
 
                                     if target.*.inner.len() == 0 && !target.*.is_array && !target.*.is_optional && !target.*.is_fallible && !target.*.is_namespace {
                                         ex.alias_primitive = ty::TyInterner.prim(target.*.name.lexeme !)

@@ -1,0 +1,62 @@
+// Demand-driven generic attached-function instantiation. Type checking queues
+// portable arguments; bodies are lowered in their declaration unit, once per key.
+@pure @const {
+    make hir = @import "hir.quip"
+    make lower = @import "lower.quip"
+    make mono = @import "mono.quip"
+    make ty = @import "../types/pkg.quip"
+}
+
+make import_type (module: ref<hir::HirModule>, body: ref<hir::HirBody>, signature: ref<hir::HirTypeSig>) -> uint {
+    make node = hir::HirType {
+        name = signature.*.name.copy(), is_ref = signature.*.is_ref,
+        is_ptr = signature.*.is_ptr, is_array = signature.*.is_array,
+        is_optional = signature.*.is_optional, is_fallible = signature.*.is_fallible
+    }
+    for argument : signature.*.args { node.args.push(import_type(module, body, argument.pin)) }
+    if ty::TyInterner.prim(node.name.copy()) == ty::TY_ERROR && node.name != "ptr" && node.name != "owned" && node.name != "ref" && node.name != "tuple" && node.name != "variant" && node.name != "fn" {
+        make exists = false
+        for item : module.*.items { if item.name == node.name { exists = true } }
+        if !exists { module.*.items.push(hir::HirItem { kind = hir::HirItemKind.Type, name = node.name.copy() }) }
+    }
+    make index = body.*.types.len()
+    body.*.types.push(node)
+    return index
+}
+
+@pub
+make instantiate (units: ref<mono::MonoUnit[]>, signatures: ref<hir::HirAttachedSig[]>) -> bool {
+    make changed = false
+    make si: uint = 0
+    while si < signatures.*.len() {
+        make signature = signatures.*[si].pin
+        if signature.*.generics.len() == 0 { si++ continue }
+        make unit = units.*[signature.*.template_unit].pin
+        make module = unit.*.module
+        make template = module.*.generic_attached_funcs[signature.*.template_index].pin
+        make ri: uint = 0
+        while ri < signature.*.requests.len() {
+            make request = signature.*.requests[ri].pin
+            make exists = false
+            for instance : template.*.instances {
+                if instance == request.*.symbol { exists = true }
+            }
+            if !exists {
+                // Register before lowering: recursive calls reuse the same instance.
+                template.*.instances.push(request.*.symbol.copy())
+                make bindings = hir::HirBindings {}
+                make gi: uint = 0
+                while gi < template.*.generics.len() {
+                    bindings.names.push(template.*.generics[gi].copy())
+                    bindings.roots.push(import_type(module, bindings.arena.pin, request.*.arguments[gi].pin))
+                    gi++
+                }
+                lower::instantiate_attached_func(module, unit.*.program, template.*.ast_index, unit.*.os.copy(), unit.*.diag, bindings.pin, request.*.symbol.copy())
+                changed = true
+            }
+            ri++
+        }
+        si++
+    }
+    return changed
+}

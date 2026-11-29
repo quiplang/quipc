@@ -4,6 +4,11 @@
 }
 
 make type Analysis {
+    @pub {
+        make blocks: uint = 0
+        make body: ref<mir::MirBody>
+    }
+
     make eligible: bool[] = []
     make definitions: uint[] = []
     make counts: uint[] = []
@@ -11,8 +16,6 @@ make type Analysis {
     // Row d marks blocks reachable from entry without executing definition block d.
     make bypass: bool[] = []
     make rows: uint[] = []
-    make blocks: uint = 0
-    make body: ref<mir::MirBody>
 
     @this
     make bypasses (definition: uint, block: uint) -> bool {

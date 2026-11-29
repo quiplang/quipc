@@ -1,0 +1,23 @@
+// Shared ABI with runtime/memory.quip::OwnedHeader. The payload stays aligned
+// to 16 bytes, and cleanup retains the allocator instance that created it.
+make type OwnedAllocationHeader {
+    make deallocate: ptr<any>
+    make context: ptr<any>
+}
+
+@pub
+make overhead () -> int { return @sizeof OwnedAllocationHeader }
+
+@pub @unsafe
+make wrap (buffer: ptr<any>, deallocate: ptr<any>, context: ptr<any>) -> ptr<any> {
+    @unsafe make header: ptr<OwnedAllocationHeader> = buffer
+    header.*.deallocate = deallocate
+    header.*.context = context
+    return header + 1
+}
+
+@pub @unsafe
+make unwrap (buffer: ptr<any>) -> ptr<any> {
+    @unsafe make header: ptr<OwnedAllocationHeader> = buffer
+    return header - 1
+}

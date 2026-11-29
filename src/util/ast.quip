@@ -114,73 +114,73 @@ make type AST_Head {
         match this.kind {
             AST_Kind.Func {
                 make p: owned<AST_Func> = std::mem::debug.alloc(@sizeof AST_Func).unwrap()
-                p.* = this.func.unwrap().*.copy()
+                @unsafe p.* = this.func.ast_payload().*.copy()
                 c.*.func = p
             }
 
             AST_Kind.Var {
                 make p: owned<AST_Var> = std::mem::debug.alloc(@sizeof AST_Var).unwrap()
-                p.* = this.var.unwrap().*.copy()
+                @unsafe p.* = this.var.ast_payload().*.copy()
                 c.*.var = p
             }
 
             AST_Kind.Expr {
                 make p: owned<AST_Expr> = std::mem::debug.alloc(@sizeof AST_Expr).unwrap()
-                p.* = this.expr.unwrap().*.copy()
+                @unsafe p.* = this.expr.ast_payload().*.copy()
                 c.*.expr = p
             }
 
             AST_Kind.Type {
                 make p: owned<AST_Type> = std::mem::debug.alloc(@sizeof AST_Type).unwrap()
-                p.* = this.type_node.unwrap().*.copy()
+                @unsafe p.* = this.type_node.ast_payload().*.copy()
                 c.*.type_node = p
             }
 
             AST_Kind.Enum {
                 make p: owned<AST_Enum> = std::mem::debug.alloc(@sizeof AST_Enum).unwrap()
-                p.* = this.enum_node.unwrap().*.copy()
+                @unsafe p.* = this.enum_node.ast_payload().*.copy()
                 c.*.enum_node = p
             }
 
             AST_Kind.If {
                 make p: owned<AST_If> = std::mem::debug.alloc(@sizeof AST_If).unwrap()
-                p.* = this.if_node.unwrap().*.copy()
+                @unsafe p.* = this.if_node.ast_payload().*.copy()
                 c.*.if_node = p
             }
 
             AST_Kind.For {
                 make p: owned<AST_For> = std::mem::debug.alloc(@sizeof AST_For).unwrap()
-                p.* = this.for_node.unwrap().*.copy()
+                @unsafe p.* = this.for_node.ast_payload().*.copy()
                 c.*.for_node = p
             }
 
             AST_Kind.While {
                 make p: owned<AST_While> = std::mem::debug.alloc(@sizeof AST_While).unwrap()
-                p.* = this.while_node.unwrap().*.copy()
+                @unsafe p.* = this.while_node.ast_payload().*.copy()
                 c.*.while_node = p
             }
 
             AST_Kind.Match {
                 make p: owned<AST_Match> = std::mem::debug.alloc(@sizeof AST_Match).unwrap()
-                p.* = this.match_node.unwrap().*.copy()
+                @unsafe p.* = this.match_node.ast_payload().*.copy()
                 c.*.match_node = p
             }
 
             AST_Kind.Case {
                 make p: owned<AST_Case> = std::mem::debug.alloc(@sizeof AST_Case).unwrap()
-                p.* = this.case_node.unwrap().*.copy()
+                @unsafe p.* = this.case_node.ast_payload().*.copy()
                 c.*.case_node = p
             }
 
             AST_Kind.Assign {
                 make p: owned<AST_Assign> = std::mem::debug.alloc(@sizeof AST_Assign).unwrap()
-                p.* = this.assign.unwrap().*.copy()
+                @unsafe p.* = this.assign.ast_payload().*.copy()
                 c.*.assign = p
             }
 
             AST_Kind.Return {
                 make p: owned<AST_Return> = std::mem::debug.alloc(@sizeof AST_Return).unwrap()
-                p.* = this.return_node.unwrap().*.copy()
+                @unsafe p.* = this.return_node.ast_payload().*.copy()
                 c.*.return_node = p
             }
             _ {}
@@ -287,6 +287,7 @@ make type AST_TypeSig {
 
 @pub
 make type AST_Func {
+    @pub make needs_caller: bool = false
 
     @pub {
         make name: lexer::Token = .{}
@@ -308,6 +309,7 @@ make type AST_Func {
         make c = AST_Func {}
 
         c.name = this.name
+        c.needs_caller = this.needs_caller
 
         c.sig_type = copy_typesig_field(this.sig_type)
 
@@ -662,6 +664,8 @@ make type ExprAccess {
 
 @pub
 make type ExprCall {
+    @pub make caller_file: str = ""
+    @pub make caller_line: uint = 0
     @pub make callee: owned<AST_Head>? = none
     @pub make args: AST_Arg[] = []
 
@@ -671,6 +675,8 @@ make type ExprCall {
     @pub @this
     make copy () -> ExprCall {
         make c = ExprCall {}
+        c.caller_file = this.caller_file.copy()
+        c.caller_line = this.caller_line
 
         c.callee = copy_head_field(this.callee)
 
@@ -1057,4 +1063,19 @@ make new_return (node: AST_Return) -> owned<AST_Head> {
 @pub
 make is_expr_head (h: ptr<AST_Head>) -> bool {
     return h.*.kind == AST_Kind.Expr
+}
+
+// Borrow an AST payload without consuming its optional owner. The caller must
+// keep the AST alive and must not replace the owned payload while using the pointer.
+@pub @unsafe @impl owned<T>?
+make ast_payload <T> () -> ptr<T> {
+    match this.* {
+        some {
+            @unsafe make slot: ptr<ptr<T>> = some.pin
+            make result = slot.*
+            this.* = some
+            return result
+        }
+        none { std::panic("missing AST payload", @file, @line) }
+    }
 }

@@ -15,13 +15,16 @@ make type Plan {
 }
 
 make type Adapter {
-    make context: ptr<any>
-    make builder: ptr<any>
-    make native_main: ptr<any>
-    make i32_type: ptr<any>
-    make word: ptr<any>
-    make pointer: ptr<any>
-    make byte: ptr<any>
+    @pub {
+        make context: ptr<any>
+        make builder: ptr<any>
+        make native_main: ptr<any>
+        make i32_type: ptr<any>
+        make word: ptr<any>
+        make pointer: ptr<any>
+        make byte: ptr<any>
+    }
+
     make unnamed: str = ""
 
     @this @unsafe

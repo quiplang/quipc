@@ -497,36 +497,39 @@ make supports (f: ref<mir::MirFunc>, layouts: ref<structs::Layout[]>) -> bool {
 }
 
 make type Builder {
-    make handle: ptr<any>
-    make word: ptr<any>
-    make zero: ptr<any>
-    make boolean: ptr<any>
-    make byte: ptr<any>
-    make context: ptr<any>
-    make layouts: ref<structs::Layout[]>
-    make module: ptr<any>
-    make scratch: ptr<any>
-    make string_variant: ptr<any>
-    make argument_slots: ptr<any>[] = []
-    make result_size: uint = 0
-    make result_address: ptr<any>
-    make native_ops: native::Conversion
-    make pointer: ptr<any>
-    make float_ops: floating::Lowering
-    make slots: ptr<any>[] = []
-    // Cache SSA values between memory writes within one basic block.
-    make dereference_values: ptr<any>[] = []
-    make dereference_pointers: ptr<any>[] = []
-    make dereference_epochs: uint[] = []
-    make values: ptr<any>[] = []
-    make value_epochs: uint[] = []
-    make pure_ssa: bool[] = []
-    make registers: registers::State = .{}
-    make continuations: bool[] = []
-    make current_block: uint = 0
-    make epoch: uint = 1
-    make blocks: ptr<any>[] = []
-    make resolved_targets: uint[] = []
+    @pub {
+        make handle: ptr<any>
+        make word: ptr<any>
+        make zero: ptr<any>
+        make boolean: ptr<any>
+        make byte: ptr<any>
+        make context: ptr<any>
+        make layouts: ref<structs::Layout[]>
+        make module: ptr<any>
+        make scratch: ptr<any>
+        make string_variant: ptr<any>
+        make argument_slots: ptr<any>[] = []
+        make result_size: uint = 0
+        make result_address: ptr<any>
+        make native_ops: native::Conversion
+        make pointer: ptr<any>
+        make float_ops: floating::Lowering
+        make slots: ptr<any>[] = []
+        // Cache SSA values between memory writes within one basic block.
+        make dereference_values: ptr<any>[] = []
+        make dereference_pointers: ptr<any>[] = []
+        make dereference_epochs: uint[] = []
+        make values: ptr<any>[] = []
+        make value_epochs: uint[] = []
+        make pure_ssa: bool[] = []
+        make registers: registers::State = .{}
+        make continuations: bool[] = []
+        make current_block: uint = 0
+        make epoch: uint = 1
+        make blocks: ptr<any>[] = []
+        make resolved_targets: uint[] = []
+    }
+
     make unnamed: str = ""
 
     @this @unsafe

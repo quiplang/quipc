@@ -6,6 +6,9 @@
     make memory = @import "frontend/memory.quip"
     make signatures = @import "signatures.quip"
     make mono = @import "../repr/hir/mono.quip"
+    make attached_generics = @import "../repr/hir/attached_generics.quip"
+    make diags = @import "../diag/diagnosis.quip"
+    make errors = @import "../diag/err.quip"
     make qualify = @import "../analysis/hir/semantics/symbol/qualify.quip"
     make profile = @import "analysis_profile.quip"
     make memr = @import "../analysis/mir/memory/report.quip"
@@ -64,6 +67,38 @@ make prepare (state: ref<session::Session>, timings: ref<profile::Profile>) -> !
     qualify::run(mono_units.pin)
     signatures::build(state)
     if timings.*.enabled { timings.*.record(started, "signatures", "<build>") }
+
+    // Only builds containing generic attached functions need discovery rounds. Concrete
+    // signatures let callers be checked before a requested body exists.
+    make has_generic_attached_funcs = false
+    for unit : state.*.units {
+        if unit.hir_module.generic_attached_funcs.len() > 0 { has_generic_attached_funcs = true }
+    }
+
+    if has_generic_attached_funcs {
+        make rounds: uint = 0
+        while true {
+            for id : state.*.compilation_stack {
+                make unit = state.*.units[id].pin
+                make hidden = unit.*.diag.hide_warnings
+                unit.*.diag.hide_warnings = true
+                types::check_types(unit, state.*.attached_sigs.pin, state.*.struct_sigs.pin, state.*.free_sigs.pin, timings) catch err {
+                    unit.*.diag.hide_warnings = hidden
+                    return err
+                }
+                unit.*.diag.hide_warnings = hidden
+            }
+            if !attached_generics::instantiate(mono_units.pin, state.*.attached_sigs.pin) { break }
+            rounds++
+            if rounds > 64 {
+                state.*.units[0].diag.report(diags::Diag.err(errors::Err.TypeMismatch, state.*.units[0].hir_module.funcs[0].range.copy(), "generic attached function instantiation did not converge"))
+                return error.CompilationAborted
+            }
+            mono::run(mono_units.pin)
+            qualify::run(mono_units.pin)
+            signatures::build(state)
+        }
+    }
 
     // Resolved allocator symbols from dependencies must be visible
     // to every caller, including the normal CLI compilation path.

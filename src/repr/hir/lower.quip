@@ -141,6 +141,8 @@ make node_impl_type (node: ptr<ast::AST_Head>) -> str {
                     owner = owner + sig.*.name.lexeme
 
                     if sig.*.is_array { owner = owner + "[]" }
+                    if sig.*.is_optional { owner = owner + "?" }
+                    if sig.*.is_fallible { owner = "!" + owner }
 
                     return owner
                 }
@@ -295,13 +297,14 @@ make lower (program: ref<owned<ast::AST_Head>[]>, os: str, diagnostics: ref<diag
 
         match node.*.kind {
             ast::AST_Kind.Func {
-                @unsafe make f: ptr<ast::AST_Func> = node.*.func.unwrap()
+                @unsafe make f: ptr<ast::AST_Func> = node.*.func.ast_payload()
                 make impl_ty = node_impl_type(node)
 
                 make body = hir::HirBody {}
                 make lw = Lowerer.create(body.pin, os.copy(), module.enums.pin, module.consts.pin, diagnostics, module.funcs.pin)
 
                 if impl_ty.len() > 0 {
+                    lw.signature_only = f.*.generics.len() > 0
                     lw.cur_owner = impl_ty.copy()
                     lw.cur_has_this = !node_has_tag(node, "static")
                     lw.owner_type_from_tag(node)
@@ -309,6 +312,32 @@ make lower (program: ref<owned<ast::AST_Head>[]>, os: str, diagnostics: ref<diag
 
                 make hf = lw.lower_func(f, node)
                 hf.body = body
+
+                if impl_ty.len() > 0 && f.*.generics.len() > 0 {
+                    if !hf.has_this || hf.is_external {
+                        diagnostics.*.report(diag::Diag.err(err::Err.InvalidSyntax, node.*.range.copy(), "generic @impl declarations require a source body and an implicit receiver"))
+                    }
+                    make gi_check: uint = 0
+                    while gi_check < f.*.generics.len() {
+                        make previous: uint = 0
+                        while previous < gi_check {
+                            if f.*.generics[previous].lexeme == f.*.generics[gi_check].lexeme {
+                                diagnostics.*.report(diag::Diag.err(err::Err.DuplicateSymbol, node.*.range.copy(), "duplicate generic type parameter"))
+                            }
+                            previous++
+                        }
+                        gi_check++
+                    }
+                    make template = hir::HirGenericAttachedFunc { name = f.*.name.lexeme.copy(), owner = impl_ty, ast_index = i, function = hf }
+                    make gi: uint = 0
+                    while gi < f.*.generics.len() {
+                        template.generics.push(f.*.generics[gi].lexeme.copy())
+                        gi++
+                    }
+                    module.generic_attached_funcs.push(template)
+                    i++
+                    continue
+                }
 
                 make fi = module.funcs.len()
 
@@ -333,7 +362,7 @@ make lower (program: ref<owned<ast::AST_Head>[]>, os: str, diagnostics: ref<diag
             }
 
             ast::AST_Kind.Var {
-                @unsafe make v: ptr<ast::AST_Var> = node.*.var.unwrap()
+                @unsafe make v: ptr<ast::AST_Var> = node.*.var.ast_payload()
 
                 if v.*.pattern != none {
                     make d = diag::Diag.err(err::Err.InvalidSyntax, node.*.range.copy(), "tuple unpacking requires a local declaration")
@@ -346,7 +375,7 @@ make lower (program: ref<owned<ast::AST_Head>[]>, os: str, diagnostics: ref<diag
                 make is_alias = false
 
                 if v.*.val != none {
-                    @unsafe make av: ptr<ast::AST_Head> = v.*.val.unwrap()
+                    @unsafe make av: ptr<ast::AST_Head> = v.*.val.ast_payload()
                     match av.*.expr {
                         none {}
 
@@ -375,12 +404,12 @@ make lower (program: ref<owned<ast::AST_Head>[]>, os: str, diagnostics: ref<diag
                         ggi = ggi + 1
                     }
 
-                    @unsafe make aav: ptr<ast::AST_Head> = v.*.val.unwrap()
+                    @unsafe make aav: ptr<ast::AST_Head> = v.*.val.ast_payload()
                     match aav.*.expr {
                         none {}
 
                         alias_ty: owned<ast::AST_Expr> {
-                            @unsafe make ats: ptr<ast::AST_TypeSig> = alias_ty.*.type_sig.unwrap()
+                            @unsafe make ats: ptr<ast::AST_TypeSig> = alias_ty.*.type_sig.ast_payload()
 
                             make alw = Lowerer.create(ta.body.pin, os.copy(), module.enums.pin, module.consts.pin, diagnostics, module.funcs.pin)
                             ta.target = alw.lower_type(ats)
@@ -408,10 +437,10 @@ make lower (program: ref<owned<ast::AST_Head>[]>, os: str, diagnostics: ref<diag
                     init.name = "__quip_global_init_" + gi.name.copy()
                     init.range = node.*.range !
                     make lw = Lowerer.create(init.body.pin, os.copy(), module.enums.pin, module.consts.pin, diagnostics, module.funcs.pin)
-                    @unsafe make signature: ptr<ast::AST_TypeSig> = v.*.sig_type.unwrap()
+                    @unsafe make signature: ptr<ast::AST_TypeSig> = v.*.sig_type.ast_payload()
                     init.ret_ty = lw.lower_type(signature)
                     init.has_ret_ty = true
-                    @unsafe make value: ptr<ast::AST_Head> = v.*.val.unwrap()
+                    @unsafe make value: ptr<ast::AST_Head> = v.*.val.ast_payload()
                     make ret = hir::HirStmt {}
 
                     ret.kind = hir::HirStmtKind.Return
@@ -430,7 +459,7 @@ make lower (program: ref<owned<ast::AST_Head>[]>, os: str, diagnostics: ref<diag
             }
 
             ast::AST_Kind.Type {
-                @unsafe make t: ptr<ast::AST_Type> = node.*.type_node.unwrap()
+                @unsafe make t: ptr<ast::AST_Type> = node.*.type_node.ast_payload()
                 make owner = t.*.name.lexeme !
 
                 make no_bindings = hir::HirBindings {}
@@ -439,7 +468,7 @@ make lower (program: ref<owned<ast::AST_Head>[]>, os: str, diagnostics: ref<diag
             }
 
             ast::AST_Kind.Enum {
-                @unsafe make en: ptr<ast::AST_Enum> = node.*.enum_node.unwrap()
+                @unsafe make en: ptr<ast::AST_Enum> = node.*.enum_node.ast_payload()
                 module.items.push(named_item(hir::HirItemKind.Enum, en.*.name.lexeme !, node.*.range !))
             }
 
@@ -467,6 +496,25 @@ make find_type_item (module: ref<hir::HirModule>, name: str) -> uint {
     return module.*.items.len()
 }
 
+// Re-lower in the declaration unit so helpers, imports, and private types keep their scope.
+@pub
+make instantiate_attached_func (module: ref<hir::HirModule>, program: ref<owned<ast::AST_Head>[]>, ast_index: uint, os: str, diagnostics: ref<diag::Diagnostic>, bindings: ref<hir::HirBindings>, symbol: str) {
+    @unsafe make node: ptr<ast::AST_Head> = program.*[ast_index].*.pin
+    @unsafe make function: ptr<ast::AST_Func> = node.*.func.ast_payload()
+    make body = hir::HirBody {}
+    make lowerer = Lowerer.create(body.pin, os, module.*.enums.pin, module.*.consts.pin, diagnostics, module.*.funcs.pin)
+    lowerer.bindings = bindings
+    lowerer.has_bindings = true
+    lowerer.cur_owner = node_impl_type(node)
+    lowerer.cur_has_this = !node_has_tag(node, "static")
+    lowerer.owner_type_from_tag(node)
+    make concrete = lowerer.lower_func(function, node)
+    concrete.body = body
+    concrete.name = symbol
+    concrete.link_name_resolved = true
+    module.*.funcs.push(concrete)
+}
+
 // lower the `Type` declaration at `program[ast_index]` into `module`.
 //
 // a plain type becomes a struct plus its attached functions. a generic one (`Type Name <A, B>`)
@@ -477,7 +525,7 @@ make find_type_item (module: ref<hir::HirModule>, name: str) -> uint {
 make lower_struct (module: ref<hir::HirModule>, program: ref<owned<ast::AST_Head>[]>, ast_index: uint, os: str, diagnostics: ref<diag::Diagnostic>, owner: str, bindings: ref<hir::HirBindings>) -> void {
     make has_bindings = bindings.*.names.len() > 0
     @unsafe make node: ptr<ast::AST_Head> = program.*[ast_index].*.pin
-    @unsafe make t: ptr<ast::AST_Type> = node.*.type_node.unwrap()
+    @unsafe make t: ptr<ast::AST_Type> = node.*.type_node.ast_payload()
 
     // an instance may already have a stub item, made by a unit that only refers to it
     make item_idx = module.*.items.len()
@@ -529,7 +577,7 @@ make lower_struct (module: ref<hir::HirModule>, program: ref<owned<ast::AST_Head
 
         match stmt.*.kind {
             ast::AST_Kind.Func {
-                @unsafe make mf: ptr<ast::AST_Func> = stmt.*.func.unwrap()
+                @unsafe make mf: ptr<ast::AST_Func> = stmt.*.func.ast_payload()
 
                 make body = hir::HirBody {}
                 make lw = Lowerer.create(body.pin, os.copy(), module.*.enums.pin, module.*.consts.pin, diagnostics, module.*.funcs.pin)
@@ -564,7 +612,7 @@ make lower_struct (module: ref<hir::HirModule>, program: ref<owned<ast::AST_Head
             }
 
             ast::AST_Kind.Var {
-                @unsafe make fv: ptr<ast::AST_Var> = stmt.*.var.unwrap()
+                @unsafe make fv: ptr<ast::AST_Var> = stmt.*.var.ast_payload()
 
                 make field = hir::HirField {}
 
@@ -576,13 +624,13 @@ make lower_struct (module: ref<hir::HirModule>, program: ref<owned<ast::AST_Head
                 field.range = stmt.*.range !
 
                 if fv.*.sig_type != none {
-                    @unsafe make fsig: ptr<ast::AST_TypeSig> = fv.*.sig_type.unwrap()
+                    @unsafe make fsig: ptr<ast::AST_TypeSig> = fv.*.sig_type.ast_payload()
                     field.ty = fw.lower_type(fsig)
                     field.has_ty = true
                 }
 
                 if fv.*.val != none {
-                    @unsafe make fdef: ptr<ast::AST_Head> = fv.*.val.unwrap()
+                    @unsafe make fdef: ptr<ast::AST_Head> = fv.*.val.ast_payload()
                     field.default = fw.lower_expr(fdef)
                     field.has_default = true
 
@@ -614,7 +662,7 @@ make lower_struct (module: ref<hir::HirModule>, program: ref<owned<ast::AST_Head
                         init.body.root = lw.push_block(block)
 
                         if fv.*.sig_type != none {
-                            @unsafe make signature: ptr<ast::AST_TypeSig> = fv.*.sig_type.unwrap()
+                            @unsafe make signature: ptr<ast::AST_TypeSig> = fv.*.sig_type.ast_payload()
                             init.ret_ty = lw.lower_type(signature)
                         } else {
                             init.ret_ty = lw.infer_return_type(init.body.root)
@@ -672,6 +720,7 @@ make type ReturnInfo {
 // the body is owned by the caller: a builder that owns arrays and hands them out would free them when it dies
  /// builds indexed hir nodes while lowering a declaration body.
  make type Lowerer {
+    make signature_only: bool = false
     make body: ref<hir::HirBody>
     make functions: ref<hir::HirFunc[]>
     make outer_names: str[] = []
@@ -901,7 +950,7 @@ make type ReturnInfo {
                         @unsafe make sig: ptr<ast::AST_TypeSig> = some
                         make id = this.lower_type(sig)
 
-                        if this.body.*.types[id].is_array {
+                        if this.body.*.types[id].is_array || this.body.*.types[id].is_optional || this.body.*.types[id].is_fallible {
                             make wrapper = hir::HirType {}
                             wrapper.name = "ref"
                             wrapper.args.push(id)
@@ -1028,6 +1077,8 @@ make type ReturnInfo {
         make hf = hir::HirFunc {}
 
         hf.name = f.*.name.lexeme !
+        hf.source_name = f.*.name.lexeme.copy()
+        hf.needs_caller = f.*.needs_caller
         hf.name_span = f.*.name.span.copy()
         hf.range = h.*.range !
 
@@ -1039,6 +1090,7 @@ make type ReturnInfo {
             hf.tags.push(tag_name.copy())
 
             if tag_name == "external" { hf.is_external = true }
+            if tag_name == "consume" { hf.receiver_by_value = true }
 
 
             if tag_name == "variadic" { hf.is_variadic = true }
@@ -1071,6 +1123,14 @@ make type ReturnInfo {
 
         // attached functions carry an implicit `ref<Owner>` receiver before the written parameters
         hf.has_this = this.cur_has_this
+        if hf.receiver_by_value && !hf.has_this {
+            this.diagref.*.report(diag::Diag.err(err::Err.InvalidSyntax, h.*.range.copy(), "@consume requires an instance attached function"))
+        }
+        if hf.receiver_by_value && this.cur_has_owner_ty {
+            make owner = this.body.*.types[this.cur_owner_ty].pin
+            if owner.*.is_ref { owner.*.is_ref = false }
+            elif owner.*.name == "ref" && owner.*.args.len() == 1 { this.cur_owner_ty = owner.*.args[0] }
+        }
 
         if this.cur_owner.len() > 0 {
             hf.is_attached = true
@@ -1086,6 +1146,7 @@ make type ReturnInfo {
             this_local.range = h.*.range !
             this_local.is_param = true
             this_local.ty = this.receiver_type(h.*.range !)
+            if hf.receiver_by_value && !this.cur_has_owner_ty { this.body.*.types[this_local.ty].is_ref = false }
             this_local.has_ty = true
             this.declare(this_local)
         }
@@ -1103,7 +1164,7 @@ make type ReturnInfo {
             local.is_param = true
 
             if p.*.sig_type != none {
-                @unsafe make sig: ptr<ast::AST_TypeSig> = p.*.sig_type.unwrap()
+                @unsafe make sig: ptr<ast::AST_TypeSig> = p.*.sig_type.ast_payload()
                 local.ty = this.lower_type(sig)
                 local.has_ty = true
             }
@@ -1118,6 +1179,17 @@ make type ReturnInfo {
             this.body.*.param_count = this.body.*.param_count + 1
         }
 
+        if hf.needs_caller {
+            if node_has_tag(h, "entry") || hf.is_external {
+                this.diagref.*.report(diag::Diag.err(err::Err.InvalidSyntax, h.*.range.copy(), "@caller is unavailable in entry or external functions"))
+            }
+            make caller_type = hir::HirType { name = "__quip_Caller" }
+            make caller_local = hir::HirLocal { name = "__quip_caller", has_ty = true, is_param = true, range = h.*.range.copy() }
+            caller_local.ty = this.push_type(caller_type)
+            this.declare(caller_local)
+            this.body.*.param_count = this.body.*.param_count + 1
+        }
+
         for name : this.capture_names {
             make capture = hir::HirLocal {}
 
@@ -1126,14 +1198,18 @@ make type ReturnInfo {
             hf.capture_locals.push(this.declare(capture))
         }
 
-        this.body.*.root = this.lower_block(f.*.statements.pin)
+        if this.signature_only {
+            this.body.*.root = this.push_block(hir::HirBlock {})
+        } else {
+            this.body.*.root = this.lower_block(f.*.statements.pin)
+        }
 
         // `auto` (explicit or implied by omitting the arrow) means the return type must be
         // inferred from every `return` reachable in the body
         make is_auto = true
 
         if f.*.sig_type != none {
-            @unsafe make ret: ptr<ast::AST_TypeSig> = f.*.sig_type.unwrap()
+            @unsafe make ret: ptr<ast::AST_TypeSig> = f.*.sig_type.ast_payload()
 
             if ret.*.name.lexeme == "auto" && ret.*.inner.len() == 0 && !ret.*.is_fallible && !ret.*.is_optional && !ret.*.is_array {
                 is_auto = true
@@ -1142,6 +1218,10 @@ make type ReturnInfo {
                 hf.ret_ty = this.lower_type(ret)
                 hf.has_ret_ty = true
             }
+        }
+
+        if is_auto && this.signature_only {
+            this.diagref.*.report(diag::Diag.err(err::Err.MissingTypeDeclaration, h.*.range.copy(), "generic attached functions require an explicit return type"))
         }
 
         if is_auto {
@@ -1625,7 +1705,7 @@ make type ReturnInfo {
         st.range = h.*.range !
 
         if m.*.scrutinee != none {
-            @unsafe make sv: ptr<ast::AST_Head> = m.*.scrutinee.unwrap()
+            @unsafe make sv: ptr<ast::AST_Head> = m.*.scrutinee.ast_payload()
             st.value = this.lower_expr(sv)
             st.has_value = true
         }
@@ -1657,7 +1737,7 @@ make type ReturnInfo {
         this.enter()
 
         if c.*.bind_name != none {
-            @unsafe make nm: ptr<ast::AST_Head> = c.*.bind_name.unwrap()
+            @unsafe make nm: ptr<ast::AST_Head> = c.*.bind_name.ast_payload()
 
             make local = hir::HirLocal {}
 
@@ -1674,7 +1754,7 @@ make type ReturnInfo {
             }
 
             if c.*.bind_type != none {
-                @unsafe make sig: ptr<ast::AST_TypeSig> = c.*.bind_type.unwrap()
+                @unsafe make sig: ptr<ast::AST_TypeSig> = c.*.bind_type.ast_payload()
                 local.ty = this.lower_type(sig)
                 local.has_ty = true
             }
@@ -1685,7 +1765,7 @@ make type ReturnInfo {
             hc.bind = this.declare(local)
             hc.has_bind = true
         } elif c.*.bind != none {
-            @unsafe make b: ptr<ast::AST_Head> = c.*.bind.unwrap()
+            @unsafe make b: ptr<ast::AST_Head> = c.*.bind.ast_payload()
 
             make is_expr = false
 
@@ -1759,7 +1839,7 @@ make type ReturnInfo {
         }
 
         if c.*.result != none {
-            @unsafe make r: ptr<ast::AST_Head> = c.*.result.unwrap()
+            @unsafe make r: ptr<ast::AST_Head> = c.*.result.ast_payload()
             hc.result = this.lower_expr(r)
             hc.has_result = true
         }
@@ -1774,22 +1854,22 @@ make type ReturnInfo {
     make lower_stmt (node: ptr<ast::AST_Head>) -> uint {
         match node.*.kind {
             ast::AST_Kind.Var {
-                @unsafe make v: ptr<ast::AST_Var> = node.*.var.unwrap()
+                @unsafe make v: ptr<ast::AST_Var> = node.*.var.ast_payload()
                 return this.lower_let(v, node)
             }
 
             ast::AST_Kind.If {
-                @unsafe make n: ptr<ast::AST_If> = node.*.if_node.unwrap()
+                @unsafe make n: ptr<ast::AST_If> = node.*.if_node.ast_payload()
                 return this.lower_if(n, node)
             }
 
             ast::AST_Kind.While {
-                @unsafe make w: ptr<ast::AST_While> = node.*.while_node.unwrap()
+                @unsafe make w: ptr<ast::AST_While> = node.*.while_node.ast_payload()
                 return this.lower_while(w, node)
             }
 
             ast::AST_Kind.Return {
-                @unsafe make r: ptr<ast::AST_Return> = node.*.return_node.unwrap()
+                @unsafe make r: ptr<ast::AST_Return> = node.*.return_node.ast_payload()
                 return this.lower_return(r, node)
             }
 
@@ -1798,12 +1878,12 @@ make type ReturnInfo {
             }
 
             ast::AST_Kind.For {
-                @unsafe make f: ptr<ast::AST_For> = node.*.for_node.unwrap()
+                @unsafe make f: ptr<ast::AST_For> = node.*.for_node.ast_payload()
                 return this.lower_for(f, node)
             }
 
             ast::AST_Kind.Match {
-                @unsafe make m: ptr<ast::AST_Match> = node.*.match_node.unwrap()
+                @unsafe make m: ptr<ast::AST_Match> = node.*.match_node.ast_payload()
                 return this.lower_match_stmt(m, node)
             }
 
@@ -1828,15 +1908,15 @@ make type ReturnInfo {
                 this.diagref.*.report(d)
                 return this.unsupported_stmt(h.*.range.copy(), "tuple unpacking requires an initializer")
             }
-            @unsafe make pattern: ptr<ast::AST_Head> = v.*.pattern.unwrap()
-            @unsafe make value: ptr<ast::AST_Head> = v.*.val.unwrap()
+            @unsafe make pattern: ptr<ast::AST_Head> = v.*.pattern.ast_payload()
+            @unsafe make value: ptr<ast::AST_Head> = v.*.val.ast_payload()
             make init = this.lower_expr(value)
             make block = hir::HirBlock {}
             make local = hir::HirLocal { name = "$tuple" + this.body.*.locals.len().to_str(), range = h.*.range.copy() }
             local.is_const = node_has_tag(h, "const")
             local.is_pure = node_has_compile_time_tag(h)
             if v.*.sig_type != none {
-                @unsafe make sig: ptr<ast::AST_TypeSig> = v.*.sig_type.unwrap()
+                @unsafe make sig: ptr<ast::AST_TypeSig> = v.*.sig_type.ast_payload()
                 local.ty = this.lower_type(sig)
                 local.has_ty = true
             }
@@ -1853,7 +1933,7 @@ make type ReturnInfo {
 
         // the initializer is lowered before the new name becomes visible: `make x = x + 1`
         if v.*.val != none {
-            @unsafe make val: ptr<ast::AST_Head> = v.*.val.unwrap()
+            @unsafe make val: ptr<ast::AST_Head> = v.*.val.ast_payload()
             st.value = this.lower_expr(val)
             st.has_value = true
 
@@ -1869,7 +1949,7 @@ make type ReturnInfo {
         local.range = h.*.range !
 
         if v.*.sig_type != none {
-            @unsafe make sig: ptr<ast::AST_TypeSig> = v.*.sig_type.unwrap()
+            @unsafe make sig: ptr<ast::AST_TypeSig> = v.*.sig_type.ast_payload()
             local.ty = this.lower_type(sig)
             local.has_ty = true
         } elif st.has_value {
@@ -1897,7 +1977,7 @@ make type ReturnInfo {
             this.diagref.*.report(d)
             return
         }
-        @unsafe make expression: ptr<ast::AST_Expr> = pattern.*.expr.unwrap()
+        @unsafe make expression: ptr<ast::AST_Expr> = pattern.*.expr.ast_payload()
         if expression.*.kind == ast::ExprKind.Identifier {
             if expression.*.literal.lexeme == "_" { return }
             make local = hir::HirLocal { name = expression.*.literal.lexeme.copy(), name_span = expression.*.literal.span.copy(), range = pattern.*.range.copy() }
@@ -1912,7 +1992,7 @@ make type ReturnInfo {
             this.diagref.*.report(d)
             return
         }
-        @unsafe make ctor: ptr<ast::ExprConstructor> = expression.*.constructor.unwrap()
+        @unsafe make ctor: ptr<ast::ExprConstructor> = expression.*.constructor.ast_payload()
         make check = hir::HirStmt { kind = hir::HirStmtKind.Expr, value = value, has_value = true, tuple_pattern = true, tuple_arity = ctor.*.fields.len(), range = pattern.*.range.copy() }
         block.*.stmts.push(this.push_stmt(check))
         make i: uint = 0
@@ -1934,14 +2014,14 @@ make type ReturnInfo {
         st.kind = hir::HirStmtKind.If
         st.range = h.*.range !
 
-        @unsafe make cond: ptr<ast::AST_Head> = n.*.val.unwrap()
+        @unsafe make cond: ptr<ast::AST_Head> = n.*.val.ast_payload()
         st.value = this.lower_expr(cond)
         st.has_value = true
 
         st.then_block = this.lower_block(n.*.statements.pin)
 
         if n.*.elif_block != none {
-            @unsafe make elif_head: ptr<ast::AST_Head> = n.*.elif_block.unwrap()
+            @unsafe make elif_head: ptr<ast::AST_Head> = n.*.elif_block.ast_payload()
 
             match elif_head.*.if_node {
                 some {
@@ -1974,7 +2054,7 @@ make type ReturnInfo {
             return this.unsupported_stmt(range, "for")
         }
 
-        @unsafe make iterable: ptr<ast::AST_Head> = f.*.cond.unwrap()
+        @unsafe make iterable: ptr<ast::AST_Head> = f.*.cond.ast_payload()
         make iterable_id = this.lower_expr(iterable)
         make source = this.iterable_expr(iterable_id)
         // An explicit `.iter()` borrows a place; it must not move the array
@@ -2051,7 +2131,7 @@ make type ReturnInfo {
         wrapped.stmts.push(this.push_stmt(item_let))
 
         if f.*.pattern != none {
-            @unsafe make pattern: ptr<ast::AST_Head> = f.*.pattern.unwrap()
+            @unsafe make pattern: ptr<ast::AST_Head> = f.*.pattern.ast_payload()
             make first_binding = this.body.*.locals.len()
             make value = this.local_expr(bind_local, range.copy())
             this.lower_tuple_pattern(pattern, value, wrapped.pin, h)
@@ -2153,7 +2233,7 @@ make type ReturnInfo {
     // while cond { body }  =>  loop { if cond { body } else { break } }
     @this
     make lower_while (w: ptr<ast::AST_While>, h: ptr<ast::AST_Head>) -> uint {
-        @unsafe make cond: ptr<ast::AST_Head> = w.*.cond.unwrap()
+        @unsafe make cond: ptr<ast::AST_Head> = w.*.cond.ast_payload()
 
         make guard = hir::HirStmt {}
 
@@ -2235,11 +2315,11 @@ make type ReturnInfo {
                 }
 
                 if ex.*.kind == ast::ExprKind.Binary && ex.*.binary != none {
-                    @unsafe make bin: ptr<ast::ExprBinary> = ex.*.binary.unwrap()
+                    @unsafe make bin: ptr<ast::ExprBinary> = ex.*.binary.ast_payload()
 
                     if bin.*.op.is_assign_op() {
-                        @unsafe make target2: ptr<ast::AST_Head> = bin.*.left.unwrap()
-                        @unsafe make value2: ptr<ast::AST_Head> = bin.*.right.unwrap()
+                        @unsafe make target2: ptr<ast::AST_Head> = bin.*.left.ast_payload()
+                        @unsafe make value2: ptr<ast::AST_Head> = bin.*.right.ast_payload()
                         target = target2
                         value = value2
                         op = bin.*.op
@@ -2250,7 +2330,7 @@ make type ReturnInfo {
         }
 
         if is_assign && op.kind == lexer::TokenKind.Equal && target.*.expr != none {
-            @unsafe make target_expr: ptr<ast::AST_Expr> = target.*.expr.unwrap()
+            @unsafe make target_expr: ptr<ast::AST_Expr> = target.*.expr.ast_payload()
             if target_expr.*.kind == ast::ExprKind.Identifier && target_expr.*.literal.lexeme == "_" {
                 st.kind = hir::HirStmtKind.Let
                 st.value = this.lower_expr(value)
@@ -2365,7 +2445,7 @@ make type ReturnInfo {
             ast::ExprKind.Lambda {
                 if e.*.lambda == none { return this.unsupported_expr(out.range !, "lambda") }
 
-                @unsafe make f: ptr<ast::AST_Func> = e.*.lambda.unwrap()
+                @unsafe make f: ptr<ast::AST_Func> = e.*.lambda.ast_payload()
                 make body = hir::HirBody {}
                 make nested = Lowerer.create(body.pin, this.target_os !, this.enums, this.consts, this.diagref, this.functions)
                 nested.bindings = this.bindings
@@ -2483,14 +2563,14 @@ make type ReturnInfo {
                     return this.unsupported_expr(out.range !, "binary")
                 }
 
-                @unsafe make bin: ptr<ast::ExprBinary> = e.*.binary.unwrap()
+                @unsafe make bin: ptr<ast::ExprBinary> = e.*.binary.ast_payload()
 
                 if bin.*.op.is_assign_op() {
                     return this.unsupported_expr(out.range !, "assignment used as a value")
                 }
 
-                @unsafe make l: ptr<ast::AST_Head> = bin.*.left.unwrap()
-                @unsafe make r: ptr<ast::AST_Head> = bin.*.right.unwrap()
+                @unsafe make l: ptr<ast::AST_Head> = bin.*.left.ast_payload()
+                @unsafe make r: ptr<ast::AST_Head> = bin.*.right.ast_payload()
 
                 out.kind = hir::HirExprKind.Binary
                 out.lit = bin.*.op !
@@ -2504,8 +2584,8 @@ make type ReturnInfo {
                     return this.unsupported_expr(out.range !, "unary")
                 }
 
-                @unsafe make un: ptr<ast::ExprUnary> = e.*.unary.unwrap()
-                @unsafe make operand: ptr<ast::AST_Head> = un.*.operand.unwrap()
+                @unsafe make un: ptr<ast::ExprUnary> = e.*.unary.ast_payload()
+                @unsafe make operand: ptr<ast::AST_Head> = un.*.operand.ast_payload()
                 make uop = un.*.op.copy()
 
                 out.kind = hir::HirExprKind.Unary
@@ -2539,7 +2619,9 @@ make type ReturnInfo {
 
                     expr_call: owned<ast::ExprCall> {
                         @unsafe make call_payload: ptr<ast::ExprCall> = expr_call
-                        @unsafe make callee: ptr<ast::AST_Head> = call_payload.*.callee.unwrap()
+                        out.caller_file = call_payload.*.caller_file.copy()
+                        out.caller_line = call_payload.*.caller_line
+                        @unsafe make callee: ptr<ast::AST_Head> = call_payload.*.callee.ast_payload()
 
                         out.kind = hir::HirExprKind.Call
                         out.has_catch = call_payload.*.catch_stmts != none
@@ -2548,7 +2630,7 @@ make type ReturnInfo {
                         make ai = 0
 
                         while ai < call_payload.*.args.len() {
-                            @unsafe make arg: ptr<ast::AST_Head> = call_payload.*.args[ai].val.unwrap()
+                            @unsafe make arg: ptr<ast::AST_Head> = call_payload.*.args[ai].val.ast_payload()
                             out.args.push(this.lower_expr(arg))
                             ai = ai + 1
                         }
@@ -2603,8 +2685,8 @@ make type ReturnInfo {
 
                     expr_acc: owned<ast::ExprAccess> {
                 @unsafe make acc: ptr<ast::ExprAccess> = expr_acc
-                @unsafe make left: ptr<ast::AST_Head> = acc.*.left.unwrap()
-                @unsafe make member: ptr<ast::AST_Head> = acc.*.right.unwrap()
+                @unsafe make left: ptr<ast::AST_Head> = acc.*.left.ast_payload()
+                @unsafe make member: ptr<ast::AST_Head> = acc.*.right.ast_payload()
 
                 // `Enum.Variant`: a bare `Name.Member` where `Name` is an enum declaration
                 // and `Member` is one of its variants becomes a constant discriminant value
@@ -2655,7 +2737,7 @@ make type ReturnInfo {
                 out.range.start = arng.start
 
                 if acc.*.is_array {
-                    @unsafe make index: ptr<ast::AST_Head> = acc.*.right.unwrap()
+                    @unsafe make index: ptr<ast::AST_Head> = acc.*.right.ast_payload()
                     out.kind = hir::HirExprKind.Index
                     out.rhs = this.lower_expr(index)
                     make ixrng = this.body.*.exprs[out.rhs].range !
@@ -2770,11 +2852,11 @@ make type ReturnInfo {
                                 field_ex: owned<ast::AST_Expr> {
                                     // a field written as `name = value` keeps its name; a bare value is positional
                                     if field_ex.*.kind == ast::ExprKind.Binary && field_ex.*.binary != none {
-                                        @unsafe make fbin: ptr<ast::ExprBinary> = field_ex.*.binary.unwrap()
+                                        @unsafe make fbin: ptr<ast::ExprBinary> = field_ex.*.binary.ast_payload()
 
                                         if fbin.*.op.is_assign_op() {
-                                            @unsafe make nm: ptr<ast::AST_Head> = fbin.*.left.unwrap()
-                                            @unsafe make vl: ptr<ast::AST_Head> = fbin.*.right.unwrap()
+                                            @unsafe make nm: ptr<ast::AST_Head> = fbin.*.left.ast_payload()
+                                            @unsafe make vl: ptr<ast::AST_Head> = fbin.*.right.ast_payload()
                                             match nm.*.expr {
                                                 name_ex: owned<ast::AST_Expr> {
                                                     out.field_names.push(name_ex.*.literal.lexeme !)
@@ -2915,7 +2997,7 @@ make type ReturnInfo {
                     return this.unsupported_expr(out.range !, "match")
                 }
 
-                @unsafe make mh: ptr<ast::AST_Head> = mex.*.node.unwrap()
+                @unsafe make mh: ptr<ast::AST_Head> = mex.*.node.ast_payload()
 
                 make done = false
 
@@ -2924,7 +3006,7 @@ make type ReturnInfo {
                         out.kind = hir::HirExprKind.Match
 
                         if match_payload.*.scrutinee != none {
-                            @unsafe make sv: ptr<ast::AST_Head> = match_payload.*.scrutinee.unwrap()
+                            @unsafe make sv: ptr<ast::AST_Head> = match_payload.*.scrutinee.ast_payload()
                             out.lhs = this.lower_expr(sv)
                         }
 

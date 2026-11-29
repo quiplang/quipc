@@ -119,6 +119,7 @@ make type Config {
                     none {}
                 }
             }
+            name = source_name
         }
 
         this.dependencies.push((name, std::io::Path.create(path)))
@@ -345,7 +346,7 @@ make type Config {
     }
 }
 
-// Keep CLI suffix validation independent of extension methods from imported libraries.
+// Keep CLI suffix validation independent of extension attached functions from imported libraries.
 make is_qlib (path: str) -> bool {
     make n = path.len()
     return n >= 5 && path[n - 5] == '.' && path[n - 4] == 'q'

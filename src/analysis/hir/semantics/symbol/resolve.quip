@@ -125,7 +125,7 @@ make type SymbolTable {
 make check (module: ref<hir::HirModule>, diag: ref<diags::Diagnostic>) -> SymbolTable {
     make st = SymbolTable {}
 
-    // methods are lowered as Func items under their mangled name, so a duplicate method on the
+    // attached functions are lowered as Func items under their mangled name, so a duplicate attached function on the
     // same owner is caught here just like any other duplicate top-level name
     make i: uint = 0
 

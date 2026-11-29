@@ -4,6 +4,7 @@
     make util = @import "../util/pkg.quip"
     make hir = @import "../repr/hir/hir.quip"
     make ty = @import "../repr/types/pkg.quip"
+    make mangle = @import "../analysis/hir/semantics/symbol/mangle.quip"
 }
 
 // flatten a type from a HIR body into a portable shape, resolving namespace paths to their final
@@ -175,8 +176,11 @@ make collect_sigs_into (state: ref<session::Session>, unit: uint, out: ref<hir::
             sig.symbol = f.*.name !
             sig.type_name = m.*.type_name !
             sig.name = m.*.name !
+            sig.needs_caller = f.*.needs_caller
             sig.param_count = f.*.body.param_count
+            if f.*.needs_caller { sig.param_count = sig.param_count - 1 }
             sig.has_this = f.*.has_this
+            sig.receiver_by_value = f.*.receiver_by_value
 
             for tag : f.*.tags {
                 if tag == "pure" { sig.is_pure = true }
@@ -225,6 +229,62 @@ make collect_sigs_into (state: ref<session::Session>, unit: uint, out: ref<hir::
         }
 
         i = i + 1
+    }
+}
+
+// Generic parameters shadow nominal declarations and aliases in their unit.
+make collect_attached_func_type (state: ref<session::Session>, unit: uint, body: ref<hir::HirBody>, index: uint, generics: ref<str[]>, depth: uint) -> hir::HirTypeSig {
+    if index >= body.*.types.len() || depth > 64 { return hir::HirTypeSig {} }
+    make node = body.*.types[index].pin
+    make parameter = false
+    for name : generics.* { if node.*.name == name && !node.*.is_namespace { parameter = true } }
+    make result = hir::HirTypeSig {}
+    if parameter {
+        result.name = node.*.name.copy()
+        result.is_ref = node.*.is_ref
+        result.is_ptr = node.*.is_ptr
+        result.is_array = node.*.is_array
+        result.is_optional = node.*.is_optional
+        result.is_fallible = node.*.is_fallible
+    } else {
+        result = collect_type_sig(state, unit, body, index, depth)
+        if !node.*.is_namespace && node.*.args.len() > 0 {
+            result.args = []
+            for argument : node.*.args { result.args.push(collect_attached_func_type(state, unit, body, argument, generics, depth + 1)) }
+        }
+    }
+    return result
+}
+
+// Generic attached functions retain a symbolic signature until a concrete receiver is known.
+make collect_generic_sigs (state: ref<session::Session>, unit: uint, out: ref<hir::HirAttachedSig[]>) {
+    make module = state.*.units[unit].hir_module.pin
+    make i: uint = 0
+    while i < module.*.generic_attached_funcs.len() {
+        make template = module.*.generic_attached_funcs[i].pin
+        make f = template.*.function.pin
+        make sig = hir::HirAttachedSig {
+            template_unit = unit, template_index = i, needs_caller = f.*.needs_caller,
+            name = template.*.name.copy(), type_name = template.*.owner.copy(),
+            symbol = mangle::attached_symbol(state.*.units[unit].path_rel.get(), template.*.owner.copy(), template.*.name.copy()) + "__template_" + i.to_str(),
+            path = state.*.units[unit].path_rel.get(), source = state.*.units[unit].content.pin,
+            name_span = f.*.name_span.copy(), has_this = f.*.has_this, receiver_by_value = f.*.receiver_by_value,
+            param_count = f.*.body.param_count, has_ret = f.*.has_ret_ty
+        }
+        for generic : template.*.generics { sig.generics.push(generic.copy()) }
+        for tag : f.*.tags {
+            if tag == "unsafe" { sig.is_unsafe = true }
+            if tag == "pure" { sig.is_pure = true }
+        }
+        if f.*.needs_caller { sig.param_count = sig.param_count - 1 }
+        make pi: uint = 0
+        while pi < sig.param_count {
+            sig.param_tys.push(collect_attached_func_type(state, unit, f.*.body.pin, f.*.body.locals[pi].ty, template.*.generics.pin, 0))
+            pi++
+        }
+        if f.*.has_ret_ty { sig.ret_ty = collect_attached_func_type(state, unit, f.*.body.pin, f.*.ret_ty, template.*.generics.pin, 0) }
+        out.*.push(sig)
+        i++
     }
 }
 
@@ -370,9 +430,12 @@ make collect_free_sigs_into (state: ref<session::Session>, unit: uint, out: ref<
                 }
             }
 
+            sig.needs_caller = f.*.needs_caller
+            make public_params = f.*.body.param_count
+            if f.*.needs_caller { public_params = public_params - 1 }
             make pi: uint = 0
 
-            while pi < f.*.body.param_count {
+            while pi < public_params {
                 if pi < f.*.body.locals.len() {
                     make param = f.*.body.locals[pi].pin
 
@@ -408,7 +471,7 @@ make collect_free_sigs_into (state: ref<session::Session>, unit: uint, out: ref<
 @pub
 make build (state: ref<session::Session>) -> void {
     make providers: bool[] = []
-    for unit : state.*.units { providers.push(unit.hir_module.attached_funcs.len() > 0) }
+    for unit : state.*.units { providers.push(unit.hir_module.attached_funcs.len() > 0 || unit.hir_module.generic_attached_funcs.len() > 0) }
     make changed = true
     while changed {
         changed = false
@@ -428,7 +491,7 @@ make build (state: ref<session::Session>) -> void {
         make index: uint = 0
         while index < state.*.units[host].imports.len() {
             make imported = state.*.units[host].imports[index].pin
-            imported.*.provides_methods = imported.*.resolved && providers[imported.*.unit]
+            imported.*.provides_attached_funcs = imported.*.resolved && providers[imported.*.unit]
             index++
         }
         host++
@@ -463,6 +526,7 @@ make build (state: ref<session::Session>) -> void {
         make module = state.*.units[id].hir_module.pin
         make module_name = state.*.units[id].path_rel.get()
         collect_sigs_into(state, id, state.*.attached_sigs.pin, module, module_name.copy(), state.*.units[id].content.pin, struct_names.pin)
+        collect_generic_sigs(state, id, state.*.attached_sigs.pin)
         collect_struct_sigs_into(state, id, state.*.struct_sigs.pin, module, module_name.copy(), state.*.units[id].content.pin)
         collect_free_sigs_into(state, id, state.*.free_sigs.pin, module, module_name, state.*.units[id].content.pin, struct_names.pin)
         i = i + 1

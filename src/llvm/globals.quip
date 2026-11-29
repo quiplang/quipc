@@ -22,14 +22,17 @@ make type Plan {
 }
 
 make type Builder {
-    make context: ptr<any>
-    make module: ptr<any>
-    make handle: ptr<any>
-    make byte: ptr<any>
-    make bit: ptr<any>
-    make word: ptr<any>
-    make pointer: ptr<any>
-    make void_type: ptr<any>
+    @pub {
+        make context: ptr<any>
+        make module: ptr<any>
+        make handle: ptr<any>
+        make byte: ptr<any>
+        make bit: ptr<any>
+        make word: ptr<any>
+        make pointer: ptr<any>
+        make void_type: ptr<any>
+    }
+
     make unnamed: str = ""
 
     @this @unsafe

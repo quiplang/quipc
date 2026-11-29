@@ -91,7 +91,7 @@ make collect_imports (program: ref<owned<ast::AST_Head>[]>, os: str) -> ImportIn
         }
 
         if node.*.kind == ast::AST_Kind.Expr && node.*.expr != none {
-            @unsafe make expression: ptr<ast::AST_Expr> = node.*.expr.unwrap()
+            @unsafe make expression: ptr<ast::AST_Expr> = node.*.expr.ast_payload()
             if expression.*.kind == ast::ExprKind.Literal {
                 for tag : node.*.tags {
                     if tag.*.name.lexeme == "import" {

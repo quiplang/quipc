@@ -8,8 +8,11 @@
 // Fork isolates LLVM and Quip's single-threaded allocator. The parent owns
 // analysis and progress; children only read the completed unit graph.
 make type Worker {
-    make pid: i32 = 0
-    make unit: uint = 0
+    @pub {
+        make pid: i32 = 0
+        make unit: uint = 0
+    }
+
 }
 
 /// The parent queues analyzed units in compilation-stack order. Only finish()

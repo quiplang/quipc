@@ -54,7 +54,7 @@ make enum UnitStatus {
 make type ImportInfo {
     @pub make span: util::Span = .{}
     @pub make is_public: bool = false
-    @pub make provides_methods: bool = false
+    @pub make provides_attached_funcs: bool = false
     @pub make exports: hir::HirExport[] = []
     @pub make alias: str = ""    // the name the importing file binds it to
     @pub make path: str = ""     // the raw string literal, relative to the importing file
@@ -344,8 +344,8 @@ make type Unit {
         make copy_index: uint = 0
 
         while copy_index < this.checked.array_copy_funcs.len() {
-            make method = this.hir_module.attached_funcs[this.checked.array_copy_funcs[copy_index]].pin
-            semantics::check_array_copy_return(this.hir_module.funcs[method.*.func].pin, method.*.type_name.copy(), this.checked.array_copy_returns[copy_index].copy(), this.diag.pin)
+            make attached_func = this.hir_module.attached_funcs[this.checked.array_copy_funcs[copy_index]].pin
+            semantics::check_array_copy_return(this.hir_module.funcs[attached_func.*.func].pin, attached_func.*.type_name.copy(), this.checked.array_copy_returns[copy_index].copy(), this.diag.pin)
             copy_index = copy_index + 1
         }
 
@@ -373,7 +373,7 @@ make type Unit {
         if !this.diag.has_errors() && !this.diag.hide_warnings {
             for imported : this.imports {
                 if imported.resolved && !imported.is_public && imported.alias.len() > 0 {
-                    semantics::warn_import(this.tokens.pin, imported.alias.copy(), imported.span.copy(), imported.path.copy(), imported.provides_methods, this.diag.pin)
+                    semantics::warn_import(this.tokens.pin, imported.alias.copy(), imported.span.copy(), imported.path.copy(), imported.provides_attached_funcs, this.diag.pin)
                 }
             }
         }
@@ -526,7 +526,7 @@ make is_type_alias_var (node: ptr<ast::AST_Head>) -> bool {
 
         var_box: owned<ast::AST_Var> {
             if var_box.*.sig_type != none {
-                @unsafe make sig: ptr<ast::AST_TypeSig> = var_box.*.sig_type.unwrap()
+                @unsafe make sig: ptr<ast::AST_TypeSig> = var_box.*.sig_type.ast_payload()
 
                 if sig.*.name.lexeme == "Type" {
                     result = true
@@ -698,7 +698,7 @@ make collect_imports (program: ref<owned<ast::AST_Head>[]>, os: str) -> ImportIn
         }
 
         if node.*.kind == ast::AST_Kind.Expr && node.*.expr != none {
-            @unsafe make expression: ptr<ast::AST_Expr> = node.*.expr.unwrap()
+            @unsafe make expression: ptr<ast::AST_Expr> = node.*.expr.ast_payload()
             if expression.*.kind == ast::ExprKind.Literal {
                 for tag : node.*.tags {
                     if tag.*.name.lexeme == "import" {
@@ -926,10 +926,10 @@ make exports_of (program: ref<owned<ast::AST_Head>[]>, os: str) -> hir::HirExpor
                     }
 
                     if allocator {
-                        @unsafe make variable: ptr<ast::AST_Var> = node.*.var.unwrap()
+                        @unsafe make variable: ptr<ast::AST_Var> = node.*.var.ast_payload()
 
                         if variable.*.sig_type != none {
-                            @unsafe make sig: ptr<ast::AST_TypeSig> = variable.*.sig_type.unwrap()
+                            @unsafe make sig: ptr<ast::AST_TypeSig> = variable.*.sig_type.ast_payload()
                             make type_namespace: str = ""
 
                             while sig.*.is_namespace && sig.*.inner.len() > 0 {
@@ -958,16 +958,16 @@ make exports_of (program: ref<owned<ast::AST_Head>[]>, os: str) -> hir::HirExpor
 
                         ex.name = pub_var_name(node)
                         ex.is_type = true
-                        @unsafe make variable: ptr<ast::AST_Var> = node.*.var.unwrap()
+                        @unsafe make variable: ptr<ast::AST_Var> = node.*.var.ast_payload()
 
                         if variable.*.val != none {
-                            @unsafe make value: ptr<ast::AST_Head> = variable.*.val.unwrap()
+                            @unsafe make value: ptr<ast::AST_Head> = variable.*.val.ast_payload()
 
                             if value.*.expr != none {
-                                @unsafe make expression: ptr<ast::AST_Expr> = value.*.expr.unwrap()
+                                @unsafe make expression: ptr<ast::AST_Expr> = value.*.expr.ast_payload()
 
                                 if expression.*.type_sig != none {
-                                    @unsafe make target: ptr<ast::AST_TypeSig> = expression.*.type_sig.unwrap()
+                                    @unsafe make target: ptr<ast::AST_TypeSig> = expression.*.type_sig.ast_payload()
 
                                     if target.*.inner.len() == 0 && !target.*.is_array && !target.*.is_optional && !target.*.is_fallible && !target.*.is_namespace {
                                         ex.alias_primitive = ty::TyInterner.prim(target.*.name.lexeme !)
@@ -1330,7 +1330,7 @@ make type UnitManager {
             make index: uint = 0
             while index < this.units[host].imports.len() {
                 make imported = this.units[host].imports[index].pin
-                imported.*.provides_methods = imported.*.resolved && providers[imported.*.unit]
+                imported.*.provides_attached_funcs = imported.*.resolved && providers[imported.*.unit]
                 index++
             }
             host++

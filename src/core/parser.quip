@@ -440,6 +440,7 @@ make type Parser {
     @this
     make parse_func (ctx: ref<um::Unit>) -> owned<ast::AST_Head> {
         make node = ast::fresh_func()
+        make first_token = this.index
         make start = this.current().*.span
         make status = ast::AST_Status.Ok
 
@@ -494,6 +495,12 @@ make type Parser {
             } else {
                 node.*.statements = func_body.unwrap()
             }
+        }
+
+        make cursor = first_token
+        while cursor + 1 < this.index {
+            if this.tokens.*[cursor].kind == lexer::TokenKind.At && this.tokens.*[cursor + 1].lexeme == "caller" { node.*.needs_caller = true }
+            cursor++
         }
 
         return this.wrap(ast::new_func(node), start, status)
@@ -571,7 +578,7 @@ make type Parser {
                 make is_type_alias = false
 
                 if node.*.sig_type != none {
-                    @unsafe make st: ptr<ast::AST_TypeSig> = node.*.sig_type.unwrap()
+                    @unsafe make st: ptr<ast::AST_TypeSig> = node.*.sig_type.ast_payload()
 
                     if st.*.name.lexeme == "Type" {
                         is_type_alias = true
@@ -1868,6 +1875,7 @@ make type Parser {
 
 
             } elif this.current().*.kind == lexer::TokenKind.LParen {
+                make call_line = ctx.*.map.resolve(this.current().*.span.start).line
                 make args: ast::AST_Arg[] = this.parse_args(ctx).unwrap()
                 make closing_span = this.prev().*.span
 
@@ -1888,6 +1896,8 @@ make type Parser {
                 make expr = ast::fresh_expr()
                 expr.*.kind = ast::ExprKind.Call
                 make call = ast::fresh_call()
+                    call.*.caller_file = ctx.*.path_rel.get()
+                    call.*.caller_line = call_line
                     call.*.callee = left
                     call.*.args = args
                     call.*.catch_bind = bind
@@ -2019,12 +2029,28 @@ make type Parser {
     make is_source_location () -> bool {
         if this.current().*.kind != lexer::TokenKind.At { return false }
         if this.next().*.kind != lexer::TokenKind.Identifier { return false }
-        return this.next().*.lexeme == "file" || this.next().*.lexeme == "line"
+        return this.next().*.lexeme == "file" || this.next().*.lexeme == "line" || this.next().*.lexeme == "caller"
     }
 
     /// parses a primary expression from the token stream.
     @this
     make parse_primary (ctx: ref<um::Unit>) -> owned<ast::AST_Head> {
+
+        if this.current().*.kind == lexer::TokenKind.At && this.next().*.lexeme == "caller" {
+            make token = this.current().*.copy()
+            token.kind = lexer::TokenKind.Identifier
+            token.lexeme = "__quip_caller"
+            token.span.end = this.next().*.span.end
+            this.advance()
+            this.advance()
+            make expression = ast::fresh_expr()
+            expression.*.kind = ast::ExprKind.Identifier
+            make range = util::Range.of(token.span.start, token.span.end)
+            expression.*.literal = token
+            make result = ast::new_expr(expression)
+            result.*.range = range
+            return result
+        }
 
         // Source-location expressions are compiler syntax, not symbols or macros.
         // Resolve them in their defining unit before constants and generics are lowered.

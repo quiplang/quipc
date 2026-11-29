@@ -135,8 +135,9 @@ make field_check_catches (body: ref<hir::HirBody>, index: uint, local: uint, fie
     }
 }
 
-// Check the paths that still lack this field. Initialized paths leave this
-// analysis; this retains facts such as "uninitialized implies flag is false".
+// Paths that still lack this field. The field may be assigned after construction.
+// It must be assigned before the whole variable, or this field, is used.
+// A path that leaves without using the variable does not have to finish it.
 make field_facts_block (body: ref<hir::HirBody>, block: uint, start: uint, local: uint, field: str, facts: ref<FieldInitFacts>, depth: uint) -> void {
     if block >= body.*.blocks.len() || depth >= 64 { facts.*.bad = true return }
 
@@ -258,6 +259,9 @@ make field_facts_block (body: ref<hir::HirBody>, block: uint, start: uint, local
         } elif stmt.*.kind == hir::HirStmtKind.Block {
             field_facts_block(body, stmt.*.then_block, 0, local, field.copy(), facts, depth + 1)
         } elif stmt.*.kind == hir::HirStmtKind.Return {
+            // `return value` uses the whole variable. `return value.field` uses
+            // only that field. `return error.Failed` does not use it, so the
+            // remaining fields do not have to be ready on that path.
             if stmt.*.has_value && expr_mentions_field(body, stmt.*.value, local, field.copy(), 0) { facts.*.bad = true return }
 
             facts.*.reachable = false

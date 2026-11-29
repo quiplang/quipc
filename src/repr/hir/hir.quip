@@ -75,6 +75,8 @@ make type HirCase {
 /// represents an expression in a hir body.
 @pub
 make type HirExpr {
+    @pub make caller_file: str = ""
+    @pub make caller_line: uint = 0
     @pub make is_noreturn: bool = false
     @pub make is_const: bool = false
     @pub make requires_pure: bool = false
@@ -213,6 +215,8 @@ make type HirBody {
 /// describes a function and its lowered body.
 @pub
 make type HirFunc {
+    @pub make needs_caller: bool = false
+    @pub make source_name: str = ""
     // Opaque declaration key; independent of source offsets and unit indices.
     @pub make declaration_id: str = ""
     @pub make name_span: util::Span = .{}
@@ -229,9 +233,11 @@ make type HirFunc {
     // an attached function (`@impl T` or declared inside a `Type` body); its symbol is namespaced
     // under its owner type rather than the module, so it is not module-mangled
     @pub make is_attached: bool = false
+    @pub make link_name_resolved: bool = false
 
     // `@this` / `@impl`: an implicit `this` parameter precedes the written parameters
     @pub make has_this: bool = false
+    @pub make receiver_by_value: bool = false
     @pub make is_lambda: bool = false
     @pub make capture_locals: uint[] = []
     @pub make capture_type_ids: uint[] = []
@@ -305,12 +311,30 @@ make type HirTypeSig {
     @pub make is_array: bool = false
     @pub make is_optional: bool = false
     @pub make is_fallible: bool = false
+
+    @pub @this
+    make copy () -> HirTypeSig {
+        make result = HirTypeSig {
+            span = this.span.copy(), prim = this.prim, name = this.name.copy(),
+            is_ptr = this.is_ptr, is_ref = this.is_ref, is_array = this.is_array,
+            is_optional = this.is_optional, is_fallible = this.is_fallible
+        }
+        make i: uint = 0
+        while i < this.args.len() { result.args.push(this.args[i].copy()) i++ }
+        return result
+    }
+
 }
 
 // a portable view of an attached function, collected from every already-analysed unit so that a
 // module can resolve (and validate) attached calls on types declared in its dependencies.
 @pub
 make type HirAttachedSig {
+    @pub make needs_caller: bool = false
+    @pub make generics: str[] = []
+    @pub make template_unit: uint = 0
+    @pub make template_index: uint = 0
+    @pub make requests: HirAttachedFuncRequest[] = []
     @pub make is_noreturn: bool = false
     @pub make is_pure: bool = false
     @pub make path: str = ""
@@ -324,6 +348,7 @@ make type HirAttachedSig {
     @pub make param_count: uint = 0      // total parameters, including the implicit `this`
     @pub make param_aggs: bool[] = []
     @pub make has_this: bool = false
+    @pub make receiver_by_value: bool = false
     @pub make is_copy_fn: bool = false   // tagged `@copy`: `value !` on the receiver type calls it
     @pub make has_ret: bool = false
     @pub make ret_ty: HirTypeSig = .{}
@@ -362,6 +387,7 @@ make type HirStructSig {
 // `ast::fresh_func()` from another module
 @pub
 make type HirFuncSig {
+    @pub make needs_caller: bool = false
     @pub make is_noreturn: bool = false
     // True only when a source body has a conservative effect proof.
     @pub make path: str = ""
@@ -441,7 +467,24 @@ make type HirBindings {
 
 /// collects the hir declarations and metadata for a source unit.
 @pub
+make type HirGenericAttachedFunc {
+    @pub make name: str = ""
+    @pub make owner: str = ""
+    @pub make generics: str[] = []
+    @pub make ast_index: uint = 0
+    @pub make function: HirFunc = .{}
+    @pub make instances: str[] = []
+}
+
+@pub
+make type HirAttachedFuncRequest {
+    @pub make symbol: str = ""
+    @pub make arguments: HirTypeSig[] = []
+}
+
+@pub
 make type HirModule {
+    @pub make generic_attached_funcs: HirGenericAttachedFunc[] = []
     @pub make items: HirItem[] = []
     @pub make funcs: HirFunc[] = []
     @pub make attached_funcs: HirAttachedFunc[] = []

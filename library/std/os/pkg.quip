@@ -1888,7 +1888,7 @@ make system_info () -> !SystemInfo {
         @target "linux" { result = native::uname(address) }
         if result < 0 { return error.SystemInfoFailed }
         make bytes: ptr<char> = storage.pin
-        make stride: uint = 0
+        make stride: uint
         @target "macos" { stride = 256 }
         @target "linux" { stride = 65 }
         make info = SystemInfo {}

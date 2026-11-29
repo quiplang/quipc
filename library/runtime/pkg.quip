@@ -4,4 +4,9 @@
     @import "array.quip"
     @import "closure.quip"
     @import "panic.quip"
+    @import "caller.quip"
+    @import "unwrap.quip"
 }
+
+@pure @const make caller_info = @import "caller.quip"
+@pub @pure @const make Caller: Type = caller_info::Caller

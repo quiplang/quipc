@@ -169,7 +169,7 @@ make err_help (code: Err) -> str {
         Err.DuplicateSymbol { return "rename one of these declarations or assign to the existing binding" }
         Err.UnknownField { return "correct the field name or declare the field on the receiver type" }
         Err.MissingFieldInitializer { return "add an initializer for the named field or provide a default in its declaration" }
-        Err.UnknownAttachedFunc { return "correct the method name or import the module that defines its attached implementation" }
+        Err.UnknownAttachedFunc { return "correct the attached function name or import the module that defines its attached implementation" }
         Err.UnknownNamespace { return "bind the module import to a name and use that name as the namespace" }
         Err.UnsafeRequired { return "establish the operation’s safety preconditions and use an explicit `@unsafe` context" }
         Err.PrivateField { return "use a public accessor or add `@pub` to the field declaration if external access is intended" }

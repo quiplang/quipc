@@ -195,9 +195,11 @@ make type Executable {
 
 @pub
 make type BuildStep {
-    make name: str
-    make action: () -> !void
-    make always: bool = false
+    @pub {
+        make name: str
+        make action: () -> !void
+        make always: bool = false
+    }
 }
 
 @pub

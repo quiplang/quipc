@@ -446,7 +446,7 @@ make type Infer {
     // local bodies stay usable; cross-module effects need separate summaries.
     @this
     make call_mutates_pin (name: str, argument: uint, caller: ref<mir::MirPlace>, st: ref<state::LocalState>, depth: uint, trail: str) -> bool {
-        if name == "__quip_builtin.len" || name == "__quip_builtin.opt.unwrap" || name == "__quip_builtin.fal.unwrap" { return false }
+        if name == "__quip_builtin.len" { return false }
 
         if starts_with(name.copy(), "__quip_builtin.") { return true }
 
@@ -960,8 +960,6 @@ make type Infer {
             }
         }
 
-        make unwrap = t.*.name == "__quip_builtin.opt.unwrap" || t.*.name == "__quip_builtin.fal.unwrap"
-        make unwrap_owned = false
         make ai = 0
 
         while ai < t.*.args.len() {
@@ -975,12 +973,7 @@ make type Infer {
                 if is_free && !((ai == 0) && t.*.has_receiver) && this.emit {
                     obls::satisfy(this.fr.*.obligations.pin, arg.*.place.local, index, this.graph.*.nstmts, true)
                 }
-                if unwrap && ai == 0 && arg.*.place.local < this.graph.*.nlocals {
-                    unwrap_owned = (st.*.flags[arg.*.place.local] & state::Owned) != 0
-                    if unwrap_owned && this.emit {
-                        obls::transfer(this.fr.*.obligations.pin, arg.*.place.local, t.*.dest.local, this.graph.*.nstmts)
-                    }
-                }
+
             } elif arg.*.kind == mir::MirOperandKind.Move && arg.*.place.projs.len() > 0 {
                 this.use_local(arg.*.place.local, st, arg_range.copy())
             } elif arg.*.kind == mir::MirOperandKind.Move {
@@ -1001,10 +994,7 @@ make type Infer {
                 } else {
                     make had = this.consume(local, st, arg_range.copy())
 
-                    if had && unwrap && ai == 0 {
-                        unwrap_owned = true
-                        if this.emit { obls::transfer(this.fr.*.obligations.pin, local, t.*.dest.local, this.graph.*.nstmts) }
-                    } elif had && this.emit {
+                    if had && this.emit {
                         obls::satisfy(this.fr.*.obligations.pin, local, index, this.graph.*.nstmts, false)
                     }
                 }
@@ -1014,7 +1004,6 @@ make type Infer {
         }
 
         this.write_place(t.*.dest.pin, st, range.copy())
-        if unwrap_owned && t.*.dest.local < this.graph.*.nlocals { st.*.flags[t.*.dest.local] = st.*.flags[t.*.dest.local] | state::Owned }
 
         if is_alloc {
             make dest = t.*.dest.local

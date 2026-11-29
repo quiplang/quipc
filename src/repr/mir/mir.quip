@@ -56,6 +56,7 @@ make enum MirOperandKind {
 /// describes a constant, copied or moved place, or item path.
 @pub
 make type MirOperand {
+    @pub make static_borrow: bool = false
     @pub make range: util::Range = .{}
     @pub make function_ret: str = ""
     @pub make function_args: str[] = []

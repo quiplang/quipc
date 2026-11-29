@@ -60,90 +60,92 @@ make build (context: ptr<any>, module: ptr<any>, m: ref<mir::MirModule>, module_
 }
 
 make type Emitter {
-    make context: ptr<any>
-    make module: ptr<any>
-    make builder: ptr<any>
-    make null: ptr<any>
-    make word: ptr<any>
-    make byte: ptr<any>
-    make pointer: ptr<any>
-    make void_type: ptr<any>
-    make c_int: ptr<any>
-    make conversion: native::Conversion
-    make floats: floating::Lowering
-    make unnamed: str = ""
-    make module_name: str = ""
-    make entry: str = "main"
-    make entry_plan: entry::Plan = .{}
-    make global_plans: globals::Plan[] = []
-    make adapters: adapters::Plan[] = []
-    make names: str[] = []
-    make native_exports: str[] = []
-    make declared: str[] = []
+    @pub {
+        make context: ptr<any>
+        make module: ptr<any>
+        make builder: ptr<any>
+        make null: ptr<any>
+        make word: ptr<any>
+        make byte: ptr<any>
+        make pointer: ptr<any>
+        make void_type: ptr<any>
+        make c_int: ptr<any>
+        make conversion: native::Conversion
+        make floats: floating::Lowering
+        make unnamed: str = ""
+        make module_name: str = ""
+        make entry: str = "main"
+        make entry_plan: entry::Plan = .{}
+        make global_plans: globals::Plan[] = []
+        make adapters: adapters::Plan[] = []
+        make names: str[] = []
+        make native_exports: str[] = []
+        make declared: str[] = []
 
-    // definition-name -> emitted-symbol maps for the functions defined in this module
-    make local_src: str[] = []
-    make local_sym: str[] = []
-    // Open-addressed table of source-name indices (one based) and maximum return sizes.
-    make return_names: uint[] = []
-    make return_sizes: uint[] = []
+        // definition-name -> emitted-symbol maps for the functions defined in this module
+        make local_src: str[] = []
+        make local_sym: str[] = []
+        // Open-addressed table of source-name indices (one based) and maximum return sizes.
+        make return_names: uint[] = []
+        make return_sizes: uint[] = []
 
-    // struct layouts carried through by the MIR builder, and the functions in this module (used to
-    // resolve call signatures for aggregate argument/return conventions)
-    make structs: ref<mir::MirStruct>[] = []
-    make fns: ref<mir::MirFunc>[] = []
-    make schema_names: str[] = []
-    make descriptors: descriptors::RuntimeDescriptor[] = []
-    make scalar_functions: ScalarFunction[] = []
-    make builder_layouts: layouts::Layout[] = []
-    make managed_names: str[] = []
-    make managed_flags: bool[] = []
-    make size_names: str[] = []
-    make size_values: uint[] = []
-    make agg_names: str[] = []
-    make agg_values: bool[] = []
-    make lookup_names: str[] = []
-    make lookup_indices: uint[] = []
-    make struct_names: str[] = []
-    make struct_indices: uint[] = []
-    make environment_names: str[] = []
-    make capture_indices: uint[] = []
+        // struct layouts carried through by the MIR builder, and the functions in this module (used to
+        // resolve call signatures for aggregate argument/return conventions)
+        make structs: ref<mir::MirStruct>[] = []
+        make fns: ref<mir::MirFunc>[] = []
+        make schema_names: str[] = []
+        make descriptors: descriptors::RuntimeDescriptor[] = []
+        make scalar_functions: ScalarFunction[] = []
+        make builder_layouts: layouts::Layout[] = []
+        make managed_names: str[] = []
+        make managed_flags: bool[] = []
+        make size_names: str[] = []
+        make size_values: uint[] = []
+        make agg_names: str[] = []
+        make agg_values: bool[] = []
+        make lookup_names: str[] = []
+        make lookup_indices: uint[] = []
+        make struct_names: str[] = []
+        make struct_indices: uint[] = []
+        make environment_names: str[] = []
+        make capture_indices: uint[] = []
 
-    // per-function state, reset by `gen_func`
-    make local_tys: str[] = []      // rendered type of every local (index 0 is the return place)
-    make local_slots: uint[] = []
-    make storage: ptr<any>[] = []
-    make captures: ptr<any>[] = []
-    make owners: ptr<any>[] = []
-    make blocks: ptr<any>[] = []
-    make needs_string_equal: bool = false
-    make resolved_targets: uint[] = []
-    make ssa_locals: bool[] = []
-    make registers: registers::State = .{}
-    make continuations: bool[] = []
-    make emitting_block: uint = 0
-    make memory_epoch: uint = 1
-    make read_values: ptr<any>[] = []
-    make read_pointers: ptr<any>[] = []
-    make read_epochs: uint[] = []
-    make string_result: ptr<any>
-    make raw_store: ptr<any>
-    make return_buffer: ptr<any>
-    make function: ptr<any>
-    make local_cleanup: drops::Local[] = []
-    make cleanup_plan: drops::Plan = .{}
-    make cleanup_active: bool[] = []
-    make move_temps: bool[] = []
-    make cur_ret_ty: str = ""
-    make cur_sret: bool = false
-    make direct_result: bool = false
-    make platform: str = "macos"
-    make codegen_facts: ref<flow::Graph[]>
-    make mem_report: ref<memr::MemReport>
+        // per-function state, reset by `gen_func`
+        make local_tys: str[] = []      // rendered type of every local (index 0 is the return place)
+        make local_slots: uint[] = []
+        make storage: ptr<any>[] = []
+        make captures: ptr<any>[] = []
+        make owners: ptr<any>[] = []
+        make blocks: ptr<any>[] = []
+        make needs_string_equal: bool = false
+        make resolved_targets: uint[] = []
+        make ssa_locals: bool[] = []
+        make registers: registers::State = .{}
+        make continuations: bool[] = []
+        make emitting_block: uint = 0
+        make memory_epoch: uint = 1
+        make read_values: ptr<any>[] = []
+        make read_pointers: ptr<any>[] = []
+        make read_epochs: uint[] = []
+        make string_result: ptr<any>
+        make raw_store: ptr<any>
+        make return_buffer: ptr<any>
+        make function: ptr<any>
+        make local_cleanup: drops::Local[] = []
+        make cleanup_plan: drops::Plan = .{}
+        make cleanup_active: bool[] = []
+        make move_temps: bool[] = []
+        make cur_ret_ty: str = ""
+        make cur_sret: bool = false
+        make direct_result: bool = false
+        make platform: str = "macos"
+        make codegen_facts: ref<flow::Graph[]>
+        make mem_report: ref<memr::MemReport>
 
-    // the unit's source text (to turn a byte offset into a line for runtime panics) and the module-level
-    // Source text maps runtime panic offsets to line numbers.
-    make source: str = ""
+        // Source text retained with the unit's code-generation context.
+        make source: str = ""
+    }
+
 
     @this @unsafe
     make word_value (value: uint) -> ptr<any> {
@@ -2797,7 +2799,11 @@ make type Emitter {
             } elif this.is_variant(fty.copy()) {
                 this.variant_assign(fp, fty.copy(), rv.*.ops[i].pin)
             } elif fty == "str" || fty == "String" {
-                this.assign_string_operand(fp, rv.*.ops[i].pin)
+                if rv.*.ops[i].static_borrow {
+                    // Compiler-supplied static context strings already have a
+                    // zero-capacity header and must not invoke the allocator.
+                    this.memcpy(fp, this.operand_addr(rv.*.ops[i].pin), 24)
+                } else { this.assign_string_operand(fp, rv.*.ops[i].pin) }
             } elif f_is_agg {
                 if this.tuple_type(fty.copy()) && this.operand_type(rv.*.ops[i].pin) != fty {
                     this.convert_tuple(rv.*.ops[i].pin, fp, fty.copy())
@@ -3478,99 +3484,9 @@ make type Emitter {
         }
     }
 
-    // 1-based line of the byte offset `offset` in the unit's source
-    @this
-    make line_of (offset: uint) -> uint {
-        make ln: uint = 1
-        make i: uint = 0
-
-        while i < offset && i < this.source.len() {
-            if this.source[i] == '\n' {
-                ln = ln + 1
-            }
-
-            i = i + 1
-        }
-
-        return ln
-    }
-
     @this @unsafe
     make string_global (text: str) -> ptr<any> {
         return strings::literal_bytes(this.context, this.module, text)
-    }
-
-    // Both wrappers have a tag/code followed by a payload; their success predicates differ.
-    @this @unsafe
-    make gen_unwrap (term: ref<mir::MirTerm>) {
-        make arg = term.*.args[0].pin
-        make arg_ty = this.operand_type(arg)
-        make is_optional_arg = this.is_optional(arg_ty.copy())
-        make is_fallible_arg = this.is_fallible(arg_ty.copy())
-        make v = this.gen_operand(arg)
-        make arg_addr: ptr<any> = this.null
-
-        if is_optional_arg || is_fallible_arg {
-            if arg.*.kind == mir::MirOperandKind.Const
-                && arg.*.lit.kind == lexer::TokenKind.KeyNone {
-                arg_addr = this.optional_arg_addr(arg, arg_ty.copy())
-            } else {
-                arg_addr = this.operand_addr(arg)
-            }
-        }
-
-        make is_none = this.compare("==", v, this.word_value(0), false)
-        if is_optional_arg || is_fallible_arg {
-            make tag = this.load_i64(arg_addr)
-            make op = "=="
-            if is_fallible_arg { op = "!=" }
-            is_none = this.compare(op, tag, this.word_value(0), false)
-        }
-
-        make fail = this.block(this.function, "unwrap_fail")
-        make ok = this.block(this.function, "unwrap_ok")
-        api::LLVMBuildCondBr(this.builder, is_none, fail, ok)
-
-        api::LLVMPositionBuilderAtEnd(this.builder, fail)
-        make message = "called `unwrap` on a `none` value"
-        if is_fallible_arg { message = "called `unwrap` on an error value" }
-
-        make msg = this.string_global(message)
-        make file = this.string_global(this.module_name.copy())
-        make at_line = this.line_of(term.*.range.start.start)
-        this.call_named("__quip_panic", [msg, file, api::LLVMConstInt(this.c_int, at_line, 0)])
-        api::LLVMBuildUnreachable(this.builder)
-        api::LLVMPositionBuilderAtEnd(this.builder, ok)
-
-        make dest = this.place_addr(term.*.dest.pin)
-
-        if dest != this.null {
-            make dty = this.type_of_place(term.*.dest.pin)
-
-            if is_optional_arg || is_fallible_arg {
-                make payload_ty = this.optional_payload(arg_ty.copy())
-
-                if is_fallible_arg { payload_ty = this.strip_bang(arg_ty.copy()) }
-
-                make payload_addr = this.gep(arg_addr, 8)
-
-                if this.is_agg(payload_ty.copy()) {
-                    this.memcpy(dest, payload_addr, this.size_of(payload_ty.copy()))
-                } elif dty == "char" {
-                    make payload = this.load_char(payload_addr)
-                    this.store_char(payload, dest)
-                } else {
-                    make payload = this.load_i64(payload_addr)
-                    this.store_i64(payload, dest)
-                }
-            } elif this.is_agg(dty !) {
-                this.memcpy(dest, this.inttoptr(v), this.size_of(dty !))
-            } else {
-                this.store_i64(v, dest)
-            }
-        }
-
-        this.go_to(term.*.target)
     }
 
     // address of the `{ ptr, len, cap }` header a built-in receiver refers to; `ref<..>` /
@@ -3611,10 +3527,7 @@ make type Emitter {
     make gen_builtin (term: ref<mir::MirTerm>) {
         make which = term.*.func.name !
 
-        if which == "__quip_builtin.opt.unwrap" || which == "__quip_builtin.fal.unwrap" {
-            this.gen_unwrap(term)
-            return
-        }
+
 
         make recv = this.builtin_recv(term.*.args[0].pin)
         make dest = this.place_addr(term.*.dest.pin)

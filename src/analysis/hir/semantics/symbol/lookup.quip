@@ -152,7 +152,7 @@ make type Resolver {
         while i < this.sigs.*.len() {
             make s = this.sigs.*[i].pin
 
-            if s.*.type_name == type_name && s.*.name == name {
+            if s.*.generics.len() == 0 && s.*.type_name == type_name && s.*.name == name {
                 return i
             }
 
@@ -171,7 +171,7 @@ make type Resolver {
         while i < this.sigs.*.len() {
             make s = this.sigs.*[i].pin
 
-            if s.*.name == name {
+            if s.*.generics.len() == 0 && s.*.name == name {
                 found = i
                 count = count + 1
             }

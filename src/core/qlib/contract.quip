@@ -1,0 +1,81 @@
+@pure @const {
+    make schema = @import "schema.quip"
+    make wire = @import "wire.quip"
+}
+
+@pub
+make type Contract {
+    @pub make function_id: uint = 0
+    @pub make flags: uint = 0
+    @pub make param_aggs: bool[] = []
+}
+
+@pub
+make type Table {
+    @pub make contracts: Contract[] = []
+}
+
+@pub
+make encode (table: ref<Table>) -> !str {
+    if table.*.contracts.len() > schema::MAX_RECORDS { return error.InvalidQlib }
+    make w = wire::writer()
+    wire::append_u32(w.pin, schema::CNTR_SCHEMA)
+    wire::append_u32(w.pin, table.*.contracts.len())
+    make i: uint = 0
+    while i < table.*.contracts.len() {
+        make contract = table.*.contracts[i].pin
+        if contract.*.param_aggs.len() > schema::MAX_PARAMS { return error.InvalidQlib }
+
+        make record = wire::writer()
+        wire::append_u32(record.pin, contract.*.function_id)
+        wire::append_u32(record.pin, contract.*.flags)
+        wire::append_u32(record.pin, contract.*.param_aggs.len())
+        make p: uint = 0
+        while p < contract.*.param_aggs.len() {
+            if contract.*.param_aggs[p] {
+                wire::append_u32(record.pin, 1)
+            } else {
+                wire::append_u32(record.pin, 0)
+            }
+            p++
+        }
+        wire::append_u32(w.pin, record.bytes.len())
+        wire::append_bytes(w.pin, record.bytes.pin)
+        i++
+    }
+    return w.bytes
+}
+
+@pub
+make decode (bytes: ref<str>, offset: uint, length: uint) -> !Table {
+    make r = wire::reader(bytes, offset, length) catch { return error.InvalidQlib }
+    make version = wire::read_u32(r.pin) catch { return error.InvalidQlib }
+    if version != schema::CNTR_SCHEMA { return error.UnsupportedQlibVersion }
+
+    make count = wire::read_count(r.pin, schema::MAX_RECORDS) catch { return error.InvalidQlib }
+    make table = Table {}
+    make i: uint = 0
+    while i < count {
+        make record_len = wire::read_u32(r.pin) catch { return error.InvalidQlib }
+        if record_len > schema::MAX_RECORD_BYTES { return error.InvalidQlib }
+        make payload = wire::read_bytes(r.pin, record_len) catch { return error.InvalidQlib }
+        make inner = wire::reader(payload.pin, 0, payload.len()) catch { return error.InvalidQlib }
+
+        make contract = Contract {}
+        contract.function_id = wire::read_u32(inner.pin) catch { return error.InvalidQlib }
+        contract.flags = wire::read_u32(inner.pin) catch { return error.InvalidQlib }
+        make agg_count = wire::read_count(inner.pin, schema::MAX_PARAMS) catch { return error.InvalidQlib }
+        make p: uint = 0
+        while p < agg_count {
+            make flag = wire::read_u32(inner.pin) catch { return error.InvalidQlib }
+            if flag > 1 { return error.InvalidQlib }
+            contract.param_aggs.push(flag == 1)
+            p++
+        }
+        wire::expect_end(inner.pin) catch { return error.InvalidQlib }
+        table.contracts.push(contract)
+        i++
+    }
+    wire::expect_end(r.pin) catch { return error.InvalidQlib }
+    return table
+}

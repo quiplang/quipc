@@ -1,0 +1,113 @@
+@pure @const {
+    make schema = @import "schema.quip"
+    make wire = @import "wire.quip"
+}
+
+@pub
+make type Parameter {
+    @pub make name: uint = 0
+    @pub make type_id: uint = 0
+    @pub make flags: uint = 0
+}
+
+@pub
+make type Signature {
+    @pub make name: uint = 0
+    @pub make flags: uint = 0
+    @pub make owner_type: uint = 0
+    @pub make generics: uint[] = []
+    @pub make params: Parameter[] = []
+    @pub make result: uint = 0
+    @pub make external_symbol: uint = 0
+}
+
+@pub
+make type Table {
+    @pub make signatures: Signature[] = []
+}
+
+@pub
+make encode (table: ref<Table>) -> !str {
+    if table.*.signatures.len() > schema::MAX_RECORDS { return error.InvalidQlib }
+    make w = wire::writer()
+    wire::append_u32(w.pin, schema::SIGN_SCHEMA)
+    wire::append_u32(w.pin, table.*.signatures.len())
+    make i: uint = 0
+    while i < table.*.signatures.len() {
+        make sig = table.*.signatures[i].pin
+        if sig.*.generics.len() > schema::MAX_GENERICS { return error.InvalidQlib }
+        if sig.*.params.len() > schema::MAX_PARAMS { return error.InvalidQlib }
+
+        make record = wire::writer()
+        wire::append_u32(record.pin, sig.*.name)
+        wire::append_u32(record.pin, sig.*.flags)
+        wire::append_u32(record.pin, sig.*.owner_type)
+        wire::append_u32(record.pin, sig.*.generics.len())
+        make g: uint = 0
+        while g < sig.*.generics.len() {
+            wire::append_u32(record.pin, sig.*.generics[g])
+            g++
+        }
+        wire::append_u32(record.pin, sig.*.params.len())
+        make p: uint = 0
+        while p < sig.*.params.len() {
+            wire::append_u32(record.pin, sig.*.params[p].name)
+            wire::append_u32(record.pin, sig.*.params[p].type_id)
+            wire::append_u32(record.pin, sig.*.params[p].flags)
+            p++
+        }
+        wire::append_u32(record.pin, sig.*.result)
+        wire::append_u32(record.pin, sig.*.external_symbol)
+        wire::append_u32(w.pin, record.bytes.len())
+        wire::append_bytes(w.pin, record.bytes.pin)
+        i++
+    }
+    return w.bytes
+}
+
+@pub
+make decode (bytes: ref<str>, offset: uint, length: uint) -> !Table {
+    make r = wire::reader(bytes, offset, length) catch { return error.InvalidQlib }
+    make version = wire::read_u32(r.pin) catch { return error.InvalidQlib }
+    if version != schema::SIGN_SCHEMA { return error.UnsupportedQlibVersion }
+
+    make count = wire::read_count(r.pin, schema::MAX_RECORDS) catch { return error.InvalidQlib }
+    make table = Table {}
+    make i: uint = 0
+    while i < count {
+        make record_len = wire::read_u32(r.pin) catch { return error.InvalidQlib }
+        if record_len > schema::MAX_RECORD_BYTES { return error.InvalidQlib }
+        make payload = wire::read_bytes(r.pin, record_len) catch { return error.InvalidQlib }
+        make inner = wire::reader(payload.pin, 0, payload.len()) catch { return error.InvalidQlib }
+
+        make sig = Signature {}
+        sig.name = wire::read_u32(inner.pin) catch { return error.InvalidQlib }
+        sig.flags = wire::read_u32(inner.pin) catch { return error.InvalidQlib }
+        sig.owner_type = wire::read_u32(inner.pin) catch { return error.InvalidQlib }
+
+        make generic_count = wire::read_count(inner.pin, schema::MAX_GENERICS) catch { return error.InvalidQlib }
+        make g: uint = 0
+        while g < generic_count {
+            sig.generics.push(wire::read_u32(inner.pin) catch { return error.InvalidQlib })
+            g++
+        }
+
+        make param_count = wire::read_count(inner.pin, schema::MAX_PARAMS) catch { return error.InvalidQlib }
+        make p: uint = 0
+        while p < param_count {
+            make name = wire::read_u32(inner.pin) catch { return error.InvalidQlib }
+            make type_id = wire::read_u32(inner.pin) catch { return error.InvalidQlib }
+            make flags = wire::read_u32(inner.pin) catch { return error.InvalidQlib }
+            sig.params.push(Parameter { name = name, type_id = type_id, flags = flags })
+            p++
+        }
+
+        sig.result = wire::read_u32(inner.pin) catch { return error.InvalidQlib }
+        sig.external_symbol = wire::read_u32(inner.pin) catch { return error.InvalidQlib }
+        wire::expect_end(inner.pin) catch { return error.InvalidQlib }
+        table.signatures.push(sig)
+        i++
+    }
+    wire::expect_end(r.pin) catch { return error.InvalidQlib }
+    return table
+}

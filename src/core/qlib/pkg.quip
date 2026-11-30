@@ -1,3 +1,15 @@
+@pub @pure @const {
+    make schema = @import "schema.quip"
+    make wire = @import "wire.quip"
+    make strings = @import "strings.quip"
+    make metadata = @import "metadata.quip"
+    make exports = @import "exports.quip"
+    make types = @import "types.quip"
+    make signatures = @import "signatures.quip"
+    make contract = @import "contract.quip"
+    make generics = @import "generics.quip"
+}
+
 @pub @const make VERSION: uint = 1
 @pub @const make HEADER_SIZE: uint = 24
 @pub @const make ENTRY_SIZE: uint = 24
@@ -135,4 +147,16 @@ make encode (payloads: ref<Payload[]>) -> !str {
     }
 
     return bytes
+}
+
+@pub
+make find (sections: ref<Section[]>, kind: uint) -> Section? {
+    make i: uint = 0
+    while i < sections.*.len() {
+        if sections.*[i].kind == kind {
+            return sections.*[i]
+        }
+        i++
+    }
+    return none
 }

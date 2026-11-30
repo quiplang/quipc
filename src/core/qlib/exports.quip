@@ -1,0 +1,67 @@
+@pure @const {
+    make schema = @import "schema.quip"
+    make wire = @import "wire.quip"
+}
+
+@pub
+make type Export {
+    @pub make name: uint = 0
+    @pub make kind: uint = 0
+    @pub make item_id: uint = 0
+    @pub make flags: uint = 0
+}
+
+@pub
+make type Table {
+    @pub make exports: Export[] = []
+}
+
+@pub
+make encode (table: ref<Table>) -> !str {
+    if table.*.exports.len() > schema::MAX_RECORDS { return error.InvalidQlib }
+    make w = wire::writer()
+    wire::append_u32(w.pin, schema::EXPT_SCHEMA)
+    wire::append_u32(w.pin, table.*.exports.len())
+    make i: uint = 0
+    while i < table.*.exports.len() {
+        make item = table.*.exports[i].pin
+        if item.*.kind < schema::EXPORT_FUNCTION || item.*.kind > schema::EXPORT_TYPE_ALIAS {
+            return error.InvalidQlib
+        }
+        wire::append_u32(w.pin, item.*.name)
+        wire::append_u32(w.pin, item.*.kind)
+        wire::append_u32(w.pin, item.*.item_id)
+        wire::append_u32(w.pin, item.*.flags)
+        i++
+    }
+    return w.bytes
+}
+
+@pub
+make decode (bytes: ref<str>, offset: uint, length: uint) -> !Table {
+    make r = wire::reader(bytes, offset, length) catch { return error.InvalidQlib }
+    make version = wire::read_u32(r.pin) catch { return error.InvalidQlib }
+    if version != schema::EXPT_SCHEMA { return error.UnsupportedQlibVersion }
+
+    make count = wire::read_count(r.pin, schema::MAX_RECORDS) catch { return error.InvalidQlib }
+    make table = Table {}
+    make i: uint = 0
+    while i < count {
+        make name = wire::read_u32(r.pin) catch { return error.InvalidQlib }
+        make kind = wire::read_u32(r.pin) catch { return error.InvalidQlib }
+        make item_id = wire::read_u32(r.pin) catch { return error.InvalidQlib }
+        make flags = wire::read_u32(r.pin) catch { return error.InvalidQlib }
+        if kind < schema::EXPORT_FUNCTION || kind > schema::EXPORT_TYPE_ALIAS {
+            return error.InvalidQlib
+        }
+        table.exports.push(Export {
+            name = name,
+            kind = kind,
+            item_id = item_id,
+            flags = flags,
+        })
+        i++
+    }
+    wire::expect_end(r.pin) catch { return error.InvalidQlib }
+    return table
+}

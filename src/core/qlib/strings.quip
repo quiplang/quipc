@@ -1,0 +1,64 @@
+@pure @const {
+    make schema = @import "schema.quip"
+    make wire = @import "wire.quip"
+}
+
+@pub
+make type Table {
+    @pub make entries: str[] = []
+}
+
+@pub
+make empty () -> Table {
+    return Table {}
+}
+
+// Intern `text`, returning its StringId. Identical strings reuse the same id.
+@pub
+make intern (table: ref<Table>, text: ref<str>) -> !uint {
+    make i: uint = 0
+    while i < table.*.entries.len() {
+        if table.*.entries[i] == text.* { return i }
+        i++
+    }
+    if table.*.entries.len() >= schema::MAX_STRINGS { return error.InvalidQlib }
+    table.*.entries.push(text.*!)
+    return table.*.entries.len() - 1
+}
+
+@pub
+make get (table: ref<Table>, id: uint) -> !str {
+    if id >= table.*.entries.len() { return error.InvalidQlib }
+    return table.*.entries[id] !
+}
+
+@pub
+make encode (table: ref<Table>) -> !str {
+    make w = wire::writer()
+    wire::append_u32(w.pin, schema::STRS_SCHEMA)
+    wire::append_u32(w.pin, table.*.entries.len())
+    make i: uint = 0
+    while i < table.*.entries.len() {
+        wire::append_str(w.pin, table.*.entries[i].pin)
+        i++
+    }
+    return w.bytes
+}
+
+@pub
+make decode (bytes: ref<str>, offset: uint, length: uint) -> !Table {
+    make r = wire::reader(bytes, offset, length) catch { return error.InvalidQlib }
+    make version = wire::read_u32(r.pin) catch { return error.InvalidQlib }
+    if version != schema::STRS_SCHEMA { return error.UnsupportedQlibVersion }
+
+    make count = wire::read_count(r.pin, schema::MAX_STRINGS) catch { return error.InvalidQlib }
+    make table = Table {}
+    make i: uint = 0
+    while i < count {
+        make entry = wire::read_str(r.pin) catch { return error.InvalidQlib }
+        table.entries.push(entry)
+        i++
+    }
+    wire::expect_end(r.pin) catch { return error.InvalidQlib }
+    return table
+}

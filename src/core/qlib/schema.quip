@@ -1,0 +1,113 @@
+// Stable section kind IDs for container version 1.
+@pub @const make META: uint = 1
+@pub @const make STRS: uint = 2
+@pub @const make EXPT: uint = 3
+@pub @const make TYPE: uint = 4
+@pub @const make SIGN: uint = 5
+@pub @const make CNTR: uint = 6
+@pub @const make GENR: uint = 7
+@pub @const make CODE: uint = 8
+@pub @const make DEBG: uint = 9
+
+// Per-section payload schema versions supported by this compiler.
+@pub @const make META_SCHEMA: uint = 1
+@pub @const make STRS_SCHEMA: uint = 1
+@pub @const make EXPT_SCHEMA: uint = 1
+@pub @const make TYPE_SCHEMA: uint = 1
+@pub @const make SIGN_SCHEMA: uint = 1
+@pub @const make CNTR_SCHEMA: uint = 1
+@pub @const make GENR_SCHEMA: uint = 1
+
+@pub @const make LANGUAGE_SCHEMA: uint = 1
+@pub @const make RUNTIME_ABI: uint = 1
+
+@pub @const make MAX_SECTIONS: uint = 64
+@pub @const make MAX_STRINGS: uint = 1048576
+@pub @const make MAX_RECORDS: uint = 1048576
+@pub @const make MAX_FEATURES: uint = 256
+@pub @const make MAX_FIELDS: uint = 4096
+@pub @const make MAX_PARAMS: uint = 256
+@pub @const make MAX_GENERICS: uint = 64
+@pub @const make MAX_VARIANTS: uint = 4096
+@pub @const make MAX_TYPE_ARGS: uint = 64
+@pub @const make MAX_RECORD_BYTES: uint = 16777216
+
+// EXPT.kind tags
+@pub @const make EXPORT_FUNCTION: uint = 1
+@pub @const make EXPORT_TYPE: uint = 2
+@pub @const make EXPORT_ENUM: uint = 3
+@pub @const make EXPORT_CONSTANT: uint = 4
+@pub @const make EXPORT_VARIABLE: uint = 5
+@pub @const make EXPORT_TYPE_ALIAS: uint = 6
+
+// EXPT.flags
+@pub @const make EXPORT_FLAG_GENERIC: uint = 1
+@pub @const make EXPORT_FLAG_EXTERNAL: uint = 2
+
+// TYPE record tags
+@pub @const make TY_PRIM: uint = 1
+@pub @const make TY_NAMED: uint = 2
+@pub @const make TY_PTR: uint = 3
+@pub @const make TY_REF: uint = 4
+@pub @const make TY_OWNED: uint = 5
+@pub @const make TY_OPTIONAL: uint = 6
+@pub @const make TY_FALLIBLE: uint = 7
+@pub @const make TY_ARRAY: uint = 8
+@pub @const make TY_TUPLE: uint = 9
+@pub @const make TY_FUNC: uint = 10
+@pub @const make TY_ENUM: uint = 11
+@pub @const make TY_STRUCT: uint = 12
+@pub @const make TY_ALIAS: uint = 13
+@pub @const make TY_GENERIC_PARAM: uint = 14
+
+// Stable primitive tags (independent of compiler TY_* ordinals)
+@pub @const make PRIM_VOID: uint = 1
+@pub @const make PRIM_BOOL: uint = 2
+@pub @const make PRIM_I8: uint = 3
+@pub @const make PRIM_I16: uint = 4
+@pub @const make PRIM_I32: uint = 5
+@pub @const make PRIM_I64: uint = 6
+@pub @const make PRIM_U8: uint = 7
+@pub @const make PRIM_U16: uint = 8
+@pub @const make PRIM_U32: uint = 9
+@pub @const make PRIM_U64: uint = 10
+@pub @const make PRIM_INT: uint = 11
+@pub @const make PRIM_UINT: uint = 12
+@pub @const make PRIM_F32: uint = 13
+@pub @const make PRIM_F64: uint = 14
+@pub @const make PRIM_FLOAT: uint = 15
+@pub @const make PRIM_STR: uint = 16
+@pub @const make PRIM_STRING: uint = 17
+@pub @const make PRIM_TEXT: uint = 18
+@pub @const make PRIM_CHAR: uint = 19
+
+// Field / parameter flags
+@pub @const make FIELD_PUB: uint = 1
+@pub @const make FIELD_CONST: uint = 2
+@pub @const make FIELD_PURE: uint = 4
+@pub @const make FIELD_UNSAFE: uint = 8
+
+// SIGN.flags
+@pub @const make SIGN_ATTACHED: uint = 1
+@pub @const make SIGN_GENERIC: uint = 2
+@pub @const make SIGN_EXTERNAL: uint = 4
+@pub @const make SIGN_VARIADIC: uint = 8
+@pub @const make SIGN_HAS_RET: uint = 16
+
+// CNTR.flags
+@pub @const make CNTR_NEEDS_CALLER: uint = 1
+@pub @const make CNTR_PURE: uint = 2
+@pub @const make CNTR_UNSAFE: uint = 4
+@pub @const make CNTR_NORETURN: uint = 8
+@pub @const make CNTR_HAS_THIS: uint = 16
+@pub @const make CNTR_RECEIVER_BY_VALUE: uint = 32
+@pub @const make CNTR_IS_COPY_FN: uint = 64
+@pub @const make CNTR_RET_AGG: uint = 128
+
+// GENR item kinds
+@pub @const make GENR_FUNCTION: uint = 1
+@pub @const make GENR_TYPE: uint = 2
+
+// Generic body schema: 0 = absent (index-only stub)
+@pub @const make GENR_BODY_ABSENT: uint = 0
+@pub @const make GENR_BODY_SOURCE: uint = 1

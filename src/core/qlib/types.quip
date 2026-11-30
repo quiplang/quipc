@@ -1,0 +1,247 @@
+@pure @const {
+    make schema = @import "schema.quip"
+    make wire = @import "wire.quip"
+}
+
+@pub
+make type Field {
+    @pub make name: uint = 0
+    @pub make type_id: uint = 0
+    @pub make flags: uint = 0
+}
+
+@pub
+make type Record {
+    @pub make tag: uint = 0
+    @pub make prim: uint = 0
+    @pub make name: uint = 0
+    @pub make type_id: uint = 0
+    @pub make args: uint[] = []
+    @pub make fields: Field[] = []
+    @pub make variants: uint[] = []
+    @pub make generic_index: uint = 0
+    @pub make generic_scope: uint = 0
+    @pub make param_tys: uint[] = []
+    @pub make ret_ty: uint = 0
+    @pub make has_ret: bool = false
+}
+
+@pub
+make type Table {
+    @pub make types: Record[] = []
+}
+
+make encode_record (w: ref<wire::Writer>, record: ref<Record>) -> !void {
+    wire::append_u32(w, record.*.tag)
+    if record.*.tag == schema::TY_PRIM {
+        if record.*.prim < schema::PRIM_VOID || record.*.prim > schema::PRIM_CHAR {
+            return error.InvalidQlib
+        }
+        wire::append_u32(w, record.*.prim)
+        return
+    }
+    if record.*.tag == schema::TY_NAMED {
+        wire::append_u32(w, record.*.name)
+        wire::append_u32(w, record.*.args.len())
+        make i: uint = 0
+        while i < record.*.args.len() {
+            wire::append_u32(w, record.*.args[i])
+            i++
+        }
+        return
+    }
+    if record.*.tag == schema::TY_PTR || record.*.tag == schema::TY_REF ||
+        record.*.tag == schema::TY_OWNED || record.*.tag == schema::TY_OPTIONAL ||
+        record.*.tag == schema::TY_FALLIBLE || record.*.tag == schema::TY_ARRAY ||
+        record.*.tag == schema::TY_ALIAS {
+        wire::append_u32(w, record.*.type_id)
+        if record.*.tag == schema::TY_ALIAS {
+            wire::append_u32(w, record.*.name)
+        }
+        return
+    }
+    if record.*.tag == schema::TY_TUPLE {
+        if record.*.args.len() > schema::MAX_TYPE_ARGS { return error.InvalidQlib }
+        wire::append_u32(w, record.*.args.len())
+        make i: uint = 0
+        while i < record.*.args.len() {
+            wire::append_u32(w, record.*.args[i])
+            i++
+        }
+        return
+    }
+    if record.*.tag == schema::TY_FUNC {
+        if record.*.param_tys.len() > schema::MAX_PARAMS { return error.InvalidQlib }
+        wire::append_u32(w, record.*.param_tys.len())
+        make i: uint = 0
+        while i < record.*.param_tys.len() {
+            wire::append_u32(w, record.*.param_tys[i])
+            i++
+        }
+        if record.*.has_ret {
+            wire::append_u32(w, 1)
+            wire::append_u32(w, record.*.ret_ty)
+        } else {
+            wire::append_u32(w, 0)
+        }
+        return
+    }
+    if record.*.tag == schema::TY_ENUM {
+        if record.*.variants.len() > schema::MAX_VARIANTS { return error.InvalidQlib }
+        wire::append_u32(w, record.*.name)
+        wire::append_u32(w, record.*.variants.len())
+        make i: uint = 0
+        while i < record.*.variants.len() {
+            wire::append_u32(w, record.*.variants[i])
+            i++
+        }
+        return
+    }
+    if record.*.tag == schema::TY_STRUCT {
+        if record.*.fields.len() > schema::MAX_FIELDS { return error.InvalidQlib }
+        wire::append_u32(w, record.*.name)
+        wire::append_u32(w, record.*.fields.len())
+        make i: uint = 0
+        while i < record.*.fields.len() {
+            wire::append_u32(w, record.*.fields[i].name)
+            wire::append_u32(w, record.*.fields[i].type_id)
+            wire::append_u32(w, record.*.fields[i].flags)
+            i++
+        }
+        return
+    }
+    if record.*.tag == schema::TY_GENERIC_PARAM {
+        wire::append_u32(w, record.*.generic_index)
+        wire::append_u32(w, record.*.generic_scope)
+        wire::append_u32(w, record.*.name)
+        return
+    }
+    return error.InvalidQlib
+}
+
+make decode_record (r: ref<wire::Reader>) -> !Record {
+    make record = Record {}
+    record.tag = wire::read_u32(r) catch { return error.InvalidQlib }
+
+    if record.tag == schema::TY_PRIM {
+        record.prim = wire::read_u32(r) catch { return error.InvalidQlib }
+        if record.prim < schema::PRIM_VOID || record.prim > schema::PRIM_CHAR {
+            return error.InvalidQlib
+        }
+        return record
+    }
+    if record.tag == schema::TY_NAMED {
+        record.name = wire::read_u32(r) catch { return error.InvalidQlib }
+        make count = wire::read_count(r, schema::MAX_TYPE_ARGS) catch { return error.InvalidQlib }
+        make i: uint = 0
+        while i < count {
+            record.args.push(wire::read_u32(r) catch { return error.InvalidQlib })
+            i++
+        }
+        return record
+    }
+    if record.tag == schema::TY_PTR || record.tag == schema::TY_REF ||
+        record.tag == schema::TY_OWNED || record.tag == schema::TY_OPTIONAL ||
+        record.tag == schema::TY_FALLIBLE || record.tag == schema::TY_ARRAY ||
+        record.tag == schema::TY_ALIAS {
+        record.type_id = wire::read_u32(r) catch { return error.InvalidQlib }
+        if record.tag == schema::TY_ALIAS {
+            record.name = wire::read_u32(r) catch { return error.InvalidQlib }
+        }
+        return record
+    }
+    if record.tag == schema::TY_TUPLE {
+        make count = wire::read_count(r, schema::MAX_TYPE_ARGS) catch { return error.InvalidQlib }
+        make i: uint = 0
+        while i < count {
+            record.args.push(wire::read_u32(r) catch { return error.InvalidQlib })
+            i++
+        }
+        return record
+    }
+    if record.tag == schema::TY_FUNC {
+        make count = wire::read_count(r, schema::MAX_PARAMS) catch { return error.InvalidQlib }
+        make i: uint = 0
+        while i < count {
+            record.param_tys.push(wire::read_u32(r) catch { return error.InvalidQlib })
+            i++
+        }
+        make has_ret = wire::read_u32(r) catch { return error.InvalidQlib }
+        if has_ret > 1 { return error.InvalidQlib }
+        record.has_ret = has_ret == 1
+        if record.has_ret {
+            record.ret_ty = wire::read_u32(r) catch { return error.InvalidQlib }
+        }
+        return record
+    }
+    if record.tag == schema::TY_ENUM {
+        record.name = wire::read_u32(r) catch { return error.InvalidQlib }
+        make count = wire::read_count(r, schema::MAX_VARIANTS) catch { return error.InvalidQlib }
+        make i: uint = 0
+        while i < count {
+            record.variants.push(wire::read_u32(r) catch { return error.InvalidQlib })
+            i++
+        }
+        return record
+    }
+    if record.tag == schema::TY_STRUCT {
+        record.name = wire::read_u32(r) catch { return error.InvalidQlib }
+        make count = wire::read_count(r, schema::MAX_FIELDS) catch { return error.InvalidQlib }
+        make i: uint = 0
+        while i < count {
+            make name = wire::read_u32(r) catch { return error.InvalidQlib }
+            make type_id = wire::read_u32(r) catch { return error.InvalidQlib }
+            make flags = wire::read_u32(r) catch { return error.InvalidQlib }
+            record.fields.push(Field { name = name, type_id = type_id, flags = flags })
+            i++
+        }
+        return record
+    }
+    if record.tag == schema::TY_GENERIC_PARAM {
+        record.generic_index = wire::read_u32(r) catch { return error.InvalidQlib }
+        record.generic_scope = wire::read_u32(r) catch { return error.InvalidQlib }
+        record.name = wire::read_u32(r) catch { return error.InvalidQlib }
+        return record
+    }
+    return error.InvalidQlib
+}
+
+@pub
+make encode (table: ref<Table>) -> !str {
+    if table.*.types.len() > schema::MAX_RECORDS { return error.InvalidQlib }
+    make w = wire::writer()
+    wire::append_u32(w.pin, schema::TYPE_SCHEMA)
+    wire::append_u32(w.pin, table.*.types.len())
+    make i: uint = 0
+    while i < table.*.types.len() {
+        make record_writer = wire::writer()
+        encode_record(record_writer.pin, table.*.types[i].pin) catch { return error.InvalidQlib }
+        wire::append_u32(w.pin, record_writer.bytes.len())
+        wire::append_bytes(w.pin, record_writer.bytes.pin)
+        i++
+    }
+    return w.bytes
+}
+
+@pub
+make decode (bytes: ref<str>, offset: uint, length: uint) -> !Table {
+    make r = wire::reader(bytes, offset, length) catch { return error.InvalidQlib }
+    make version = wire::read_u32(r.pin) catch { return error.InvalidQlib }
+    if version != schema::TYPE_SCHEMA { return error.UnsupportedQlibVersion }
+
+    make count = wire::read_count(r.pin, schema::MAX_RECORDS) catch { return error.InvalidQlib }
+    make table = Table {}
+    make i: uint = 0
+    while i < count {
+        make record_len = wire::read_u32(r.pin) catch { return error.InvalidQlib }
+        if record_len > schema::MAX_RECORD_BYTES { return error.InvalidQlib }
+        make payload = wire::read_bytes(r.pin, record_len) catch { return error.InvalidQlib }
+        make inner = wire::reader(payload.pin, 0, payload.len()) catch { return error.InvalidQlib }
+        make record = decode_record(inner.pin) catch { return error.InvalidQlib }
+        wire::expect_end(inner.pin) catch { return error.InvalidQlib }
+        table.types.push(record)
+        i++
+    }
+    wire::expect_end(r.pin) catch { return error.InvalidQlib }
+    return table
+}

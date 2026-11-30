@@ -1,0 +1,131 @@
+@pure @const {
+    make schema = @import "schema.quip"
+    make wire = @import "wire.quip"
+}
+
+@pub
+make type SectionSchema {
+    @pub make kind: uint = 0
+    @pub make version: uint = 0
+    @pub make required: bool = false
+}
+
+@pub
+make type Meta {
+    @pub make language_min: uint = schema::LANGUAGE_SCHEMA
+    @pub make language_max: uint = schema::LANGUAGE_SCHEMA
+    @pub make producer_major: uint = 0
+    @pub make producer_minor: uint = 0
+    @pub make producer_patch: uint = 0
+    @pub make target: uint = 0
+    @pub make object_format: uint = 0
+    @pub make abi: uint = 0
+    @pub make calling_convention: uint = 0
+    @pub make runtime_abi: uint = schema::RUNTIME_ABI
+    @pub make features: uint[] = []
+    @pub make sections: SectionSchema[] = []
+    @pub make fingerprint_algo: uint = 0
+    @pub make export_fingerprint: uint = 0
+    @pub make contract_fingerprint: uint = 0
+    @pub make implementation_fingerprint: uint = 0
+    @pub make target_abi_fingerprint: uint = 0
+}
+
+@pub
+make encode (meta: ref<Meta>) -> !str {
+    if meta.*.features.len() > schema::MAX_FEATURES { return error.InvalidQlib }
+    if meta.*.sections.len() > schema::MAX_SECTIONS { return error.InvalidQlib }
+
+    make w = wire::writer()
+    wire::append_u32(w.pin, schema::META_SCHEMA)
+    wire::append_u32(w.pin, meta.*.language_min)
+    wire::append_u32(w.pin, meta.*.language_max)
+    wire::append_u32(w.pin, meta.*.producer_major)
+    wire::append_u32(w.pin, meta.*.producer_minor)
+    wire::append_u32(w.pin, meta.*.producer_patch)
+    wire::append_u32(w.pin, meta.*.target)
+    wire::append_u32(w.pin, meta.*.object_format)
+    wire::append_u32(w.pin, meta.*.abi)
+    wire::append_u32(w.pin, meta.*.calling_convention)
+    wire::append_u32(w.pin, meta.*.runtime_abi)
+
+    wire::append_u32(w.pin, meta.*.features.len())
+    make i: uint = 0
+    while i < meta.*.features.len() {
+        wire::append_u32(w.pin, meta.*.features[i])
+        i++
+    }
+
+    wire::append_u32(w.pin, meta.*.sections.len())
+    i = 0
+    while i < meta.*.sections.len() {
+        wire::append_u32(w.pin, meta.*.sections[i].kind)
+        wire::append_u32(w.pin, meta.*.sections[i].version)
+        if meta.*.sections[i].required {
+            wire::append_u32(w.pin, 1)
+        } else {
+            wire::append_u32(w.pin, 0)
+        }
+        i++
+    }
+
+    wire::append_u32(w.pin, meta.*.fingerprint_algo)
+    wire::append_u64(w.pin, meta.*.export_fingerprint)
+    wire::append_u64(w.pin, meta.*.contract_fingerprint)
+    wire::append_u64(w.pin, meta.*.implementation_fingerprint)
+    wire::append_u64(w.pin, meta.*.target_abi_fingerprint)
+    return w.bytes
+}
+
+@pub
+make decode (bytes: ref<str>, offset: uint, length: uint) -> !Meta {
+    make r = wire::reader(bytes, offset, length) catch { return error.InvalidQlib }
+    make version = wire::read_u32(r.pin) catch { return error.InvalidQlib }
+    if version != schema::META_SCHEMA { return error.UnsupportedQlibVersion }
+
+    make meta = Meta {}
+    meta.language_min = wire::read_u32(r.pin) catch { return error.InvalidQlib }
+    meta.language_max = wire::read_u32(r.pin) catch { return error.InvalidQlib }
+    meta.producer_major = wire::read_u32(r.pin) catch { return error.InvalidQlib }
+    meta.producer_minor = wire::read_u32(r.pin) catch { return error.InvalidQlib }
+    meta.producer_patch = wire::read_u32(r.pin) catch { return error.InvalidQlib }
+    meta.target = wire::read_u32(r.pin) catch { return error.InvalidQlib }
+    meta.object_format = wire::read_u32(r.pin) catch { return error.InvalidQlib }
+    meta.abi = wire::read_u32(r.pin) catch { return error.InvalidQlib }
+    meta.calling_convention = wire::read_u32(r.pin) catch { return error.InvalidQlib }
+    meta.runtime_abi = wire::read_u32(r.pin) catch { return error.InvalidQlib }
+
+    if meta.language_min > schema::LANGUAGE_SCHEMA { return error.UnsupportedQlibVersion }
+    if meta.language_max < schema::LANGUAGE_SCHEMA { return error.UnsupportedQlibVersion }
+    if meta.runtime_abi != schema::RUNTIME_ABI { return error.UnsupportedQlibVersion }
+
+    make feature_count = wire::read_count(r.pin, schema::MAX_FEATURES) catch { return error.InvalidQlib }
+    make i: uint = 0
+    while i < feature_count {
+        meta.features.push(wire::read_u32(r.pin) catch { return error.InvalidQlib })
+        i++
+    }
+
+    make section_count = wire::read_count(r.pin, schema::MAX_SECTIONS) catch { return error.InvalidQlib }
+    i = 0
+    while i < section_count {
+        make kind = wire::read_u32(r.pin) catch { return error.InvalidQlib }
+        make schema_version = wire::read_u32(r.pin) catch { return error.InvalidQlib }
+        make required_flag = wire::read_u32(r.pin) catch { return error.InvalidQlib }
+        if required_flag > 1 { return error.InvalidQlib }
+        meta.sections.push(SectionSchema {
+            kind = kind,
+            version = schema_version,
+            required = required_flag == 1,
+        })
+        i++
+    }
+
+    meta.fingerprint_algo = wire::read_u32(r.pin) catch { return error.InvalidQlib }
+    meta.export_fingerprint = wire::read_u64(r.pin) catch { return error.InvalidQlib }
+    meta.contract_fingerprint = wire::read_u64(r.pin) catch { return error.InvalidQlib }
+    meta.implementation_fingerprint = wire::read_u64(r.pin) catch { return error.InvalidQlib }
+    meta.target_abi_fingerprint = wire::read_u64(r.pin) catch { return error.InvalidQlib }
+    wire::expect_end(r.pin) catch { return error.InvalidQlib }
+    return meta
+}

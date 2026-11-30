@@ -1,0 +1,97 @@
+@pure @const {
+    make schema = @import "schema.quip"
+    make wire = @import "wire.quip"
+}
+
+// Index-only generic blueprint entry. Body bytes are omitted when
+// body_schema == GENR_BODY_ABSENT (this slice). Future slices may store
+// source-like Quip text under GENR_BODY_SOURCE.
+@pub
+make type Entry {
+    @pub make item_id: uint = 0
+    @pub make kind: uint = 0
+    @pub make arity: uint = 0
+    @pub make body_schema: uint = schema::GENR_BODY_ABSENT
+    @pub make body: str = ""
+}
+
+@pub
+make type Table {
+    @pub make entries: Entry[] = []
+}
+
+@pub
+make encode (table: ref<Table>) -> !str {
+    if table.*.entries.len() > schema::MAX_RECORDS { return error.InvalidQlib }
+    make w = wire::writer()
+    wire::append_u32(w.pin, schema::GENR_SCHEMA)
+    wire::append_u32(w.pin, table.*.entries.len())
+    make i: uint = 0
+    while i < table.*.entries.len() {
+        make entry = table.*.entries[i].pin
+        if entry.*.kind != schema::GENR_FUNCTION && entry.*.kind != schema::GENR_TYPE {
+            return error.InvalidQlib
+        }
+        if entry.*.arity > schema::MAX_GENERICS { return error.InvalidQlib }
+        if entry.*.body_schema == schema::GENR_BODY_ABSENT && entry.*.body.len() != 0 {
+            return error.InvalidQlib
+        }
+        if entry.*.body_schema != schema::GENR_BODY_ABSENT &&
+            entry.*.body_schema != schema::GENR_BODY_SOURCE {
+            return error.InvalidQlib
+        }
+        if entry.*.body.len() > schema::MAX_RECORD_BYTES { return error.InvalidQlib }
+
+        make record = wire::writer()
+        wire::append_u32(record.pin, entry.*.item_id)
+        wire::append_u32(record.pin, entry.*.kind)
+        wire::append_u32(record.pin, entry.*.arity)
+        wire::append_u32(record.pin, entry.*.body_schema)
+        wire::append_str(record.pin, entry.*.body.pin)
+        wire::append_u32(w.pin, record.bytes.len())
+        wire::append_bytes(w.pin, record.bytes.pin)
+        i++
+    }
+    return w.bytes
+}
+
+@pub
+make decode (bytes: ref<str>, offset: uint, length: uint) -> !Table {
+    make r = wire::reader(bytes, offset, length) catch { return error.InvalidQlib }
+    make version = wire::read_u32(r.pin) catch { return error.InvalidQlib }
+    if version != schema::GENR_SCHEMA { return error.UnsupportedQlibVersion }
+
+    make count = wire::read_count(r.pin, schema::MAX_RECORDS) catch { return error.InvalidQlib }
+    make table = Table {}
+    make i: uint = 0
+    while i < count {
+        make record_len = wire::read_u32(r.pin) catch { return error.InvalidQlib }
+        if record_len > schema::MAX_RECORD_BYTES { return error.InvalidQlib }
+        make payload = wire::read_bytes(r.pin, record_len) catch { return error.InvalidQlib }
+        make inner = wire::reader(payload.pin, 0, payload.len()) catch { return error.InvalidQlib }
+
+        make entry = Entry {}
+        entry.item_id = wire::read_u32(inner.pin) catch { return error.InvalidQlib }
+        entry.kind = wire::read_u32(inner.pin) catch { return error.InvalidQlib }
+        entry.arity = wire::read_u32(inner.pin) catch { return error.InvalidQlib }
+        entry.body_schema = wire::read_u32(inner.pin) catch { return error.InvalidQlib }
+        entry.body = wire::read_str(inner.pin) catch { return error.InvalidQlib }
+
+        if entry.kind != schema::GENR_FUNCTION && entry.kind != schema::GENR_TYPE {
+            return error.InvalidQlib
+        }
+        if entry.arity > schema::MAX_GENERICS { return error.InvalidQlib }
+        if entry.body_schema == schema::GENR_BODY_ABSENT && entry.body.len() != 0 {
+            return error.InvalidQlib
+        }
+        if entry.body_schema != schema::GENR_BODY_ABSENT &&
+            entry.body_schema != schema::GENR_BODY_SOURCE {
+            return error.InvalidQlib
+        }
+        wire::expect_end(inner.pin) catch { return error.InvalidQlib }
+        table.entries.push(entry)
+        i++
+    }
+    wire::expect_end(r.pin) catch { return error.InvalidQlib }
+    return table
+}
